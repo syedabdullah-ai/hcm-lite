@@ -1,5 +1,6 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import { demoMode } from "../api";
 import "leaflet/dist/leaflet.css";
 
 export default function OfficeZone({ form, setForm }) {
@@ -11,6 +12,7 @@ export default function OfficeZone({ form, setForm }) {
   const selected = lat !== "" && lng !== "";
 
   useEffect(() => {
+    if (demoMode) return;
     const map = L.map(host.current, { scrollWheelZoom: false, maxZoom: 20 })
       .setView([24.8607, 67.0011], 12);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -31,7 +33,7 @@ export default function OfficeZone({ form, setForm }) {
   }, [setForm]);
 
   useEffect(() => {
-    if (!selected) return;
+    if (demoMode || !selected || !layers.current) return;
     const { map, circle, pin } = layers.current;
     circle.setLatLng([lat,lng]).setRadius(Math.min(10000, Math.max(10, Number(radius)))).addTo(map);
     pin.setLatLng([lat,lng]).addTo(map);
@@ -39,6 +41,7 @@ export default function OfficeZone({ form, setForm }) {
   }, [lat,lng,radius,selected]);
 
   function locate() {
+    if (demoMode) return;
     if (!navigator.geolocation) return setError("Location unavailable. Tap the map instead.");
     setBusy(true);
     setError("");
@@ -49,6 +52,7 @@ export default function OfficeZone({ form, setForm }) {
     { enableHighAccuracy: true, timeout: 12000 });
   }
 
+  if (demoMode) return <p className="demo-notice">Office location is fixed to fictional coordinates. Real GPS and maps are disabled in this public demo.</p>;
   return <section className="zone">
     <button type="button" disabled={busy} onClick={locate}>{busy ? "Locating..." : "Use my location"}</button>
     <p>Tap the office on the map. The green circle shows where check-in is allowed.</p>

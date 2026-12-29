@@ -133,7 +133,8 @@ async def t_get_my_leave_balance(user: dict) -> dict:
 
 async def t_get_payroll_summary(user: dict, month: str = "") -> dict:
     if user["role"] == "employee":
-        p = await db.payslips.find_one({"employee_id": user.get("employee_id")}, sort=[("month", -1)])
+        finalized = [str(r["_id"]) async for r in db.payroll_runs.find({"status": "finalized"}, {"_id": 1})]
+        p = await db.payslips.find_one({"employee_id": user.get("employee_id"), "run_id": {"$in": finalized}}, sort=[("month", -1)])
         if not p:
             return {"message": "No payslip yet — payroll has not been finalized."}
         return {"your_latest_payslip": {"month": p.get("month"), "gross": p.get("gross"),
@@ -228,7 +229,7 @@ async def run_tool(name: str, args: dict, user: dict) -> dict:
             return await t_search_employees(user, _arg(args, "q"))
         return {"error": f"Unknown tool {name}"}
     except Exception as e:  # tool failure must never crash the chat
-        return {"error": str(e)}
+        return {"error": "Unable to complete this tool request."}
 
 # ------------------------------------------------------------ prompting
 
@@ -271,6 +272,27 @@ async def _llm(messages: list, tools: list | None = None) -> dict:
 
 async def chat(user: dict, message: str) -> dict:
     """Tool-calling loop, 15 s budget, rate-limited, logged to ai_logs."""
+    if settings.PUBLIC_DEMO:
+        q = message.lower()
+        role = user["role"]
+        choices = (
+            (("headcount", "how many employees", "staff"), "get_headcount"),
+            (("late",), "get_late_comers"),
+            (("attendance",), "get_attendance_summary"),
+            (("leave", "holiday"), "get_my_leave_balance" if role == "employee" else "get_leave_summary"),
+            (("salary", "payroll", "payslip"), "get_payroll_summary"),
+        )
+        selected = next((tool for keywords, tool in choices if any(word in q for word in keywords)), None)
+        if role == "employee" and selected not in ("get_my_leave_balance", "get_payroll_summary"):
+            return {"answer": "Ask about your own leave balance or finalized payslip. Company data is private.", "tools_used": [], "ai": False}
+        if not selected:
+            return {"answer": "Demo assistant: ask about headcount, attendance, leave or payroll. No external AI is used.", "tools_used": [], "ai": False}
+        result = await run_tool(selected, {}, user)
+        if role == "employee" and selected == "get_payroll_summary":
+            answer = "Your own finalized payslip only: " + json.dumps(result, default=str)
+        else:
+            answer = "Fictional demo data: " + json.dumps(result, default=str)
+        return {"answer": answer, "tools_used": [selected], "ai": False}
     if not settings.AI_API_KEY:
         return {"answer": "AI is not configured on this server (AI_API_KEY missing). "
                           "Set it in the backend environment.", "tools_used": []}
@@ -324,6 +346,8 @@ async def _chat_loop(user: dict, message: str, tools_used: list) -> str:
 
 async def smart_leave(user: dict, text: str) -> dict:
     """Sentence → validated JSON for the leave form; retry once on invalid output."""
+    if settings.PUBLIC_DEMO:
+        raise RuntimeError("Public demo uses manual leave forms; external AI is disabled.")
     if not settings.AI_API_KEY:
         raise RuntimeError("AI is not configured (AI_API_KEY missing).")
     types = [t async for t in db.leave_types.find()]
@@ -391,7 +415,7 @@ def _validate_leave(data: dict, types: list) -> bool:
 
 async def summary(user: dict, kpi: dict) -> dict:
     """3–5 insight bullets from the exact KPI JSON the dashboard already shows."""
-    if not settings.AI_API_KEY:
+    if settings.PUBLIC_DEMO or not settings.AI_API_KEY:
         return {"bullets": _fallback_bullets(kpi), "ai": False}
     sys = ("You are an HR analytics assistant. Using ONLY the KPI numbers provided, write 3-5 short "
            "insight bullets (one line each). Do not invent data. Mention exact numbers. "

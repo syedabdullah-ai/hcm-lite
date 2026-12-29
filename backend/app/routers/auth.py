@@ -1,4 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timedelta
+import hashlib
+import hmac
+from pymongo import ReturnDocument
+from app.config import settings
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr
 from bson import ObjectId
@@ -15,12 +19,20 @@ class LoginIn(BaseModel):
 @router.post("/login")
 async def login(body: LoginIn):
     u = await db.users.find_one({"email": body.email.lower()})
+    if settings.PUBLIC_DEMO and u:
+        bucket = int(datetime.utcnow().timestamp()) // 900
+        key = hmac.new(settings.JWT_SECRET.encode(), f"{u['_id']}:{bucket}".encode(), hashlib.sha256).hexdigest()
+        row = await db.login_attempts.find_one_and_update(
+            {"_id": key}, {"$inc": {"count": 1}, "$setOnInsert": {"expires_at": datetime.utcnow() + timedelta(minutes=30)}},
+            upsert=True, return_document=ReturnDocument.AFTER)
+        if row["count"] > 12:
+            raise HTTPException(429, "Too many login attempts. Try again later.")
     if not u or not check_pw(body.password, u["passwordHash"]):
         raise HTTPException(401, "Invalid credentials")
     if not u.get("active", True):
         raise HTTPException(403, "Account deactivated. Contact HR.")
     return {
-        "token": make_token({"sub": str(u["_id"]), "role": u["role"]}),
+        "token": make_token({"sub": str(u["_id"]), "role": u["role"], "ver": u.get("token_version", 0)}),
         "role": u["role"],
         "email": u["email"],
         "must_change_password": u.get("must_change_password", False),
@@ -29,18 +41,24 @@ async def login(body: LoginIn):
 class ChangePwIn(BaseModel):
     new_password: str
     confirm_password: str = ""
+    current_password: str = ""
 
 @router.post("/change-password")
 async def change_pw(body: ChangePwIn, user=Depends(authenticated_user)):
-    if len(body.new_password) < 6:
-        raise HTTPException(422, "Password must be at least 6 characters")
+    if not user.get("must_change_password") and not check_pw(body.current_password, user["passwordHash"]):
+        raise HTTPException(403, "Current password required")
+    minimum = 12 if settings.PUBLIC_DEMO else 6
+    if len(body.new_password) < minimum:
+        raise HTTPException(422, f"Password must be at least {minimum} characters")
     if body.confirm_password and body.new_password != body.confirm_password:
         raise HTTPException(422, "Passwords do not match")
     await db.users.update_one(
         {"_id": user["_id"]},
-        {"$set": {"passwordHash": hash_pw(body.new_password), "must_change_password": False}}
+        {"$set": {"passwordHash": hash_pw(body.new_password), "must_change_password": False}, "$inc": {"token_version": 1}}
     )
-    return {"ok": True}
+    version = user.get("token_version", 0) + 1
+    return {"ok": True, "token": make_token({"sub": str(user["_id"]), "role": user["role"], "ver": version}),
+            "role": user["role"], "email": user["email"], "must_change_password": False}
 
 @router.get("/me")
 async def me(user=Depends(current_user)):

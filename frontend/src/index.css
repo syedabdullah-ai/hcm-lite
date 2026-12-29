@@ -47,3 +47,10 @@ main div:has(> div > .gps), main div:has(> .face-camera) { flex-wrap: wrap; alig
 .face-camera { width: min(100%, 410px); margin: 12px 0; }
 .face-camera video { display: block; width: 100%; max-height: 52vh; background: #102033; transform: scaleX(-1); border-radius: 12px; }
 .face-camera button:not(.gps), .face-panel > button { padding: 10px; background: white; border: 1px solid #d9b3bf; border-radius: 8px; color: #902748; }
+
+/* Hosted-demo layout and privacy messaging. */
+.demo-notice { background:#e8f2ff; color:#153c72; padding:12px 14px; border-radius:8px; border:1px solid #bed8fa; margin:0 0 14px; font-size:13px; line-height:1.5; }
+.hcm-layout { display:flex; width:100%; min-height:100vh; }
+.hcm-main { flex:1; min-width:0; padding:24px; overflow-x:auto; }
+.hcm-sidebar { flex-shrink:0; }
+@media(max-width:750px) { .hcm-layout { display:block; } .hcm-sidebar { width:100%!important; min-height:0!important; } .hcm-sidebar nav { display:flex!important; flex-direction:row!important; flex-wrap:wrap; } .hcm-main { padding:14px; } }

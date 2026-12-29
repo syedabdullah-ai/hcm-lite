@@ -10,9 +10,13 @@ async def authenticated_user(authorization: str = Header(None)):
         payload = read_token(authorization.split(" ")[1])
     except Exception:
         raise HTTPException(401, "Bad token")
+    if not isinstance(payload.get("sub"), str) or not ObjectId.is_valid(payload["sub"]):
+        raise HTTPException(401, "Bad token")
     user = await db.users.find_one({"_id": ObjectId(payload["sub"])})
-    if not user:
+    if not user or user.get("role") not in ("admin", "hr", "employee"):
         raise HTTPException(401, "User not found")
+    if payload.get("ver", 0) != user.get("token_version", 0):
+        raise HTTPException(401, "Session expired; sign in again")
     if not user.get("active", True):
         raise HTTPException(403, "Account inactive")
     return user

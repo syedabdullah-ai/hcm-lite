@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import api from "../../api";
+import api, { demoMode } from "../../api";
 
 export default function Users() {
   const [list, setList] = useState([]);
@@ -32,13 +32,14 @@ export default function Users() {
   return (
     <div style={{ maxWidth: 800 }}>
       <h2>Users & Logins</h2>
+      {demoMode && <p className="demo-notice">Create only fictional example.com logins with a private password (min 12 characters).</p>}
       <form onSubmit={add} style={{ display: "flex", gap: 10, marginBottom: 16, flexWrap: "wrap" }}>
         <input type="email" placeholder="Email" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} style={inp} />
         <select value={form.role} onChange={e => setForm({ ...form, role: e.target.value })} style={inp}>
           <option value="hr">HR</option>
 
         </select>
-        <input placeholder="Temp password" required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} style={inp} />
+        <input type="password" autoComplete="new-password" placeholder="Temp password" minLength={demoMode ? 12 : 6} required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} style={inp} />
         <button style={btn}>Create</button>
       </form>
       {err && <p style={{ color: "crimson" }}>{err}</p>}

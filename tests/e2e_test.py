@@ -104,6 +104,10 @@ async def main():
         ok("temporary account restricted", r.status_code == 403)
         r = await c.post("/api/auth/change-password", json={"new_password": "hrpass2"}, headers=HT)
         ok("HR changes initial password", r.status_code == 200)
+        old_HT = HT
+        HT = {"Authorization": f"Bearer {r.json()['token']}"}
+        r = await c.get("/api/auth/me", headers=old_HT)
+        ok("old HR token revoked after password change", r.status_code == 401)
         r = await c.post("/api/auth/login", json={"email": "hr@t.com", "password": "wrong"})
         ok("HR wrong password 401", r.status_code == 401, r.text)
 

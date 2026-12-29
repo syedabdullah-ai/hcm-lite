@@ -1,12 +1,17 @@
 import axios from "axios";
 
+export const demoMode = import.meta.env.VITE_PUBLIC_DEMO === "true";
+const backend = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const demoBackendReady = !demoMode || /^https:\/\/[^/]+$/.test(backend);
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "/"),
+  baseURL: backend || (import.meta.env.DEV ? "http://localhost:8000" : "/"),
   headers: { "Content-Type": "application/json" },
-  timeout: 20000,
+  timeout: 30000,
 });
 
 api.interceptors.request.use((config) => {
+  if (!demoBackendReady) throw new Error("Hosted demo backend is not configured.");
   const token = localStorage.getItem("token");
   if (token) config.headers.Authorization = `Bearer ${token}`;
   return config;
@@ -22,6 +27,8 @@ api.interceptors.response.use(
     if (error.response?.status === 401) {
       localStorage.removeItem("token");
       localStorage.removeItem("role");
+      localStorage.removeItem("email");
+      localStorage.removeItem("must_change_password");
       if (window.location.pathname !== "/login") window.location.href = "/login";
     }
     return Promise.reject(error);

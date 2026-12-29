@@ -29,7 +29,7 @@ export function AuthProvider({ children }) {
   };
 
   const logout = () => {
-    localStorage.clear();
+    ["token","role","email","must_change_password"].forEach(key => localStorage.removeItem(key));
     setUser(null);
   };
 

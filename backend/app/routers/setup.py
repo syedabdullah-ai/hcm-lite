@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from app.database import db
+from app.config import settings
 from app.security import hash_pw
 
 router = APIRouter(prefix="/api/setup", tags=["setup"])
@@ -16,10 +17,12 @@ class SetupIn(BaseModel):
 @router.get("/status")
 async def status():
     admin = await db.users.find_one({"role": "admin"})
-    return {"setupComplete": bool(admin)}
+    return {"setupComplete": bool(admin), "publicDemo": settings.PUBLIC_DEMO}
 
 @router.post("")
 async def setup(body: SetupIn):
+    if settings.PUBLIC_DEMO:
+        raise HTTPException(403, "Public demo setup is owner-managed")
     if await db.users.find_one({"role": "admin"}):
         raise HTTPException(400, "Already set up")
     await db.settings.insert_one({
