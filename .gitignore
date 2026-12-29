@@ -1,0 +1,29 @@
+# Secrets
+backend/.env
+
+# Python
+backend/venv/
+__pycache__/
+*.pyc
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+.env
+.env.*
+!.env.example
+*.log
+.deps/
+backend/delete_admin.py
+
+backend/models/*.onnx
+backend/models/face_model.keras
+backend/models/classes.json
+frontend/public/face-models/
