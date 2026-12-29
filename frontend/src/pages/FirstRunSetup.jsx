@@ -1,7 +1,7 @@
 import OfficeZone from "../components/OfficeZone";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import api from "../api";
+import api, { demoMode } from "../api";
 
 export default function FirstRunSetup() {
   const nav = useNavigate();
@@ -20,7 +20,7 @@ export default function FirstRunSetup() {
 
   useEffect(() => {
     api.get("/api/setup/status")
-      .then(({ data }) => { if (data.setupComplete) nav("/login", { replace: true }); })
+      .then(({ data }) => { if (data.setupComplete || data.publicDemo || demoMode) nav("/login", { replace: true }); })
       .catch(() => {})
       .finally(() => setChecking(false));
   }, [nav]);
@@ -48,6 +48,7 @@ export default function FirstRunSetup() {
     } finally { setBusy(false); }
   };
 
+  if (demoMode) return <p role="status" style={{padding:24}}>Hosted demo setup is managed by the owner. <a href="/login">Go to login</a></p>;
   if (checking) return <div style={{ padding: 40 }}>Checking setup…</div>;
 
   return (

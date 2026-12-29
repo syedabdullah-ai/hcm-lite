@@ -1,5 +1,5 @@
 import { useState } from "react";
-import api from "../../api";
+import api, { demoMode } from "../../api";
 
 export default function CSVImport() {
   const [file, setFile] = useState(null);
@@ -23,25 +23,26 @@ export default function CSVImport() {
 
   return (
     <div>
-      <h2>CSV Import</h2>
+      <h2>CSV Import / Export</h2>
+      {demoMode && <p className="demo-notice">CSV upload is disabled to prevent accidental employee-data collection. You can export existing fictional records.</p>}
       <p>CSV columns: <code>full_name, email, code, department, designation, join_date, basic_salary</code></p>
 
-      <input type="file" accept=".csv" onChange={(e) => setFile(e.target.files[0])} style={{ marginBottom: 16 }} />
+      {!demoMode && <input type="file" accept=".csv" onChange={(e) => setFile(e.target.files[0])} style={{ marginBottom: 16 }} />}
 
       <div style={{ display: "flex", gap: 10 }}>
-        <button onClick={() => upload(true)} disabled={busy || !file} style={btn("#2563eb")}>
+        {!demoMode && <><button onClick={() => upload(true)} disabled={busy || !file} style={btn("#2563eb")}>
           {busy ? "Checking…" : "Dry Run"}
         </button>
         <button onClick={() => upload(false)} disabled={busy || !file || !result?.dry_run} style={btn("#16a34a")}>
           Import
-        </button>
+        </button></>}
         <a href={`${api.defaults.baseURL.replace(/\/$/, "")}/api/employees/export`}
            onClick={(e) => {
              e.preventDefault();
              const token = localStorage.getItem("token");
              fetch(`${api.defaults.baseURL.replace(/\/$/, "")}/api/employees/export`, {
                headers: { Authorization: `Bearer ${token}` },
-             }).then((r) => r.blob()).then((b) => {
+             }).then((r) => { if (!r.ok) throw new Error("Export failed"); return r.blob(); }).then((b) => {
                const url = URL.createObjectURL(b);
                const a = document.createElement("a");
                a.href = url; a.download = "employees.csv"; a.click();

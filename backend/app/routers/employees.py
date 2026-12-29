@@ -7,6 +7,8 @@ from pydantic import BaseModel, EmailStr, Field
 from datetime import datetime, date
 from bson import ObjectId
 from app.database import db
+from app.config import settings
+from app.demo import validate_demo_employee
 from app.security import hash_pw
 from app.deps import role_required, current_user, scope
 from app.audit import log_audit
@@ -61,6 +63,7 @@ def _public(e: dict) -> dict:
 
 @router.post("")
 async def create(body: EmployeeIn, user=Depends(role_required("hr", "admin"))):
+    validate_demo_employee(body.model_dump())
     if await db.employees.find_one({"code": body.code}):
         raise HTTPException(400, "Code already exists")
     if await db.users.find_one({"email": body.email.lower()}):
@@ -133,7 +136,11 @@ async def import_csv(
     user=Depends(role_required("hr", "admin")),
 ):
     """CSV import with dry-run error report: row + field + reason."""
-    raw = await file.read()
+    if settings.PUBLIC_DEMO:
+        raise HTTPException(403, "CSV upload disabled in public demo")
+    raw = await file.read(2_000_001)
+    if len(raw) > 2_000_000:
+        raise HTTPException(413, "CSV exceeds 2 MB")
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -293,5 +300,6 @@ async def update_emp(emp_id: str, body: dict, user=Depends(current_user)):
 
     if not allowed:
         raise HTTPException(422, "No editable fields")
+    validate_demo_employee(allowed)
     await db.employees.update_one({"_id": ObjectId(emp_id)}, {"$set": allowed})
     return {"ok": True}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import api from "../../api";
+import api, { demoMode } from "../../api";
 
 export default function MyProfile() {
   const [emp, setEmp] = useState(null);
@@ -44,7 +44,7 @@ export default function MyProfile() {
         <p><strong>Status:</strong> {emp.status}</p>
       </div>
 
-      <form onSubmit={submit} style={{ ...card, marginTop: 16 }}>
+      {demoMode ? <p className="demo-notice">Contact details are not collected in this public demo.</p> : <form onSubmit={submit} style={{ ...card, marginTop: 16 }}>
         <h3 style={{ margin: 0 }}>Edit Contact Info</h3>
         <input placeholder="Phone" value={form.phone}
           onChange={(e) => setForm({ ...form, phone: e.target.value })} style={inp} />
@@ -54,7 +54,7 @@ export default function MyProfile() {
         {err && <div style={{ color: "crimson", fontSize: 14 }}>{err}</div>}
         {ok && <div style={{ color: "green", fontSize: 14 }}>✔ Saved</div>}
         <button disabled={busy} style={btn}>{busy ? "Saving…" : "Save"}</button>
-      </form>
+      </form>}
     </div>
   );
 }

@@ -30,7 +30,7 @@ business rules (payroll math, leave rules), and a **camera + geofence attendance
 cd backend
 python -m venv venv
 venv\Scripts\activate            # Windows:  |  source venv/bin/activate  # macOS/Linux
-pip install -r requirements.txt
+pip install -r requirements-local.txt
 python download_models.py
 copy .env.example .env           # Windows  |  cp .env.example .env      # macOS/Linux
 ```
@@ -43,7 +43,7 @@ Edit `.env`:
 
 ```
 MONGO_URL=mongodb://localhost:27017/hcm     # or your Atlas URL (DB name must be `hcm`)
-JWT_SECRET=any-long-random-string
+JWT_SECRET=replace-with-a-unique-random-secret
 AI_API_KEY=gsk_xxx...                       # Groq key — https://console.groq.com
 ```
 
@@ -210,3 +210,39 @@ tests/e2e_test.py  # API integration tests
 - Payslip tax is illustrative (slab math), not a certified tax filing calculation
 - Test camera and location on HTTPS devices before rollout.
 - Single-tenant (one company per database), no pagination on HR tables beyond employees
+
+
+## Free hosted portfolio demo (not a real HR installation)
+
+The hosted deployment is an account-gated fictional demonstration. It deliberately disables actual GPS, face/camera enrollment, employee CSV upload, contact/gender details, and external Groq AI. The local installation preserves the original optional physical attendance and Groq features. Never load real employee records or use the demo for attendance, salary, taxes, or employment decisions.
+
+### Backend: Vercel FastAPI
+
+Import the repository into Vercel, select **`backend`** as root and the FastAPI preset. The supported `app/main.py` entrypoint exports `app`. Python is pinned to 3.12; `requirements.txt` is the slim hosted dependency set (no OpenCV/NumPy). No custom build or output directory. The Dockerfile is an alternative for a suitable container host. A local installation with optional camera support uses `requirements-local.txt` instead.
+
+Configure these **backend-only** environment variables in the hosting service before deploying (never put values in Git or Vite):
+
+- `PUBLIC_DEMO=true` (required on Vercel).
+- `MONGO_URL`: TLS-enabled MongoDB Atlas connection URI for a separate **empty** database named `hcm_demo` with a dedicated least-privilege database user. Do not connect an existing production or HR database.
+- `JWT_SECRET`: independently generated 32+ byte random value; `JWT_EXPIRE_MIN=60` recommended.
+- `CORS_ORIGINS`: the exact HTTPS Netlify production origin without a trailing slash. Never use a wildcard.
+- `DEMO_ADMIN_EMAIL=admin@example.com`, `DEMO_ADMIN_PASSWORD`: independently generated private 16–72 byte random password. Optional `DEMO_HR_PASSWORD` and `DEMO_EMPLOYEE_PASSWORD` are separate private random passwords for fictional `hr@example.com` and `employee@example.com` accounts. Never publish test passwords in a repository or frontend.
+- Leave `AI_API_KEY`, `FACE_TEMPLATE_KEY` empty and `REQUIRE_FACE=false`.
+
+Generate passwords/secrets privately, for example with Python's `secrets.token_urlsafe(32)`, using the host's secret manager. On first request the backend initializes the dedicated fictional demo database and indexes idempotently. First-run public setup is blocked; existing credentials are never reset by cold starts. Admin creates additional fictional HR accounts and HR creates fictional employees (Demo names, DEMO- codes, example.com emails). The synthetic employee can simulate check-in without sending photos or device location. The rule-based demo assistant reads permitted fictional figures and doesn't transmit prompts externally. Hosted readiness: `GET /api/health` should return `{"ok":true,"publicDemo":true}` only after the DB is ready.
+
+**Network access:** Vercel Hobby functions use dynamic egress; there is no published fixed allowlist. See [Vercel Static IPs](https://vercel.com/docs/networking/static-ips) and [Atlas IP access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/). Do not open an existing or real HR database to the internet. A truly network-restricted deployment requires a host with authorized, stable outbound addresses (not the Hobby static-IP feature). Confirm the networking approach before provisioning an Atlas cluster; no broad allowlist is configured by this repo. Vercel Hobby limits and personal/noncommercial requirements apply.
+
+### Frontend: Netlify
+
+Root `netlify.toml` builds `frontend`, sets public-demo mode, disables camera/geolocation via browser permissions policy and redirects SPA routes. Set the public build variable `VITE_API_URL=https://<actual-backend-origin>` in Netlify; it contains no credentials. Set the backend CORS value to the exact resulting frontend origin. Deploy and test login, role authorization, simulated attendance and payroll with fictional data. The owner controls credentials; no default public login is provided.
+
+### Deployment tests
+
+```sh
+# Run against in-memory mock databases only (no real Atlas writes):
+pip install -r backend/requirements.txt mongomock-motor
+python tests/deployment_demo_test.py
+python tests/e2e_test.py --offline
+cd frontend && npm ci && npm run lint && VITE_PUBLIC_DEMO=true VITE_API_URL=https://demo.example.com npm run build
+```

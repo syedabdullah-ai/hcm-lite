@@ -2,7 +2,6 @@ from app.config import settings
 from pydantic import Field
 from starlette.concurrency import run_in_threadpool
 from pymongo.errors import DuplicateKeyError
-from app import face
 
 
 from fastapi import APIRouter, Depends, HTTPException, File, UploadFile, Form, Query
@@ -68,17 +67,25 @@ async def photo_bytes(image):
 
 
 async def enrolled(employee_id):
+    if settings.PUBLIC_DEMO:
+        return False
     return bool(await db.face_templates.find_one({"_id": employee_id}, {"_id": 1}))
 
 
 @router.get("/faces/{employee_id}")
 async def face_status(employee_id: str, user=Depends(role_required("hr", "admin"))):
-    return {"enrolled": await enrolled(employee_id)}
+    return {"enrolled": await enrolled(employee_id), "disabled": settings.PUBLIC_DEMO}
 
 
 @router.post("/faces/{employee_id}")
 async def register_face(employee_id: str, images: list[UploadFile] = File(...),
                         consent: bool = Form(False), user=Depends(role_required("hr", "admin"))):
+    if settings.PUBLIC_DEMO:
+        raise HTTPException(403, "Face enrollment disabled in public demo")
+    try:
+        from app import face
+    except ImportError:
+        raise HTTPException(503, "Install requirements-local.txt for local face verification")
     if not consent or len(images) != 3:
         raise HTTPException(422, "Confirm consent and capture three photos.")
     if not _oid(employee_id) or not await db.employees.find_one({"_id": _oid(employee_id)}):
@@ -98,6 +105,8 @@ async def register_face(employee_id: str, images: list[UploadFile] = File(...),
 
 @router.delete("/faces/{employee_id}")
 async def remove_face(employee_id: str, user=Depends(role_required("hr", "admin"))):
+    if settings.PUBLIC_DEMO:
+        raise HTTPException(403, "Face enrollment disabled in public demo")
     await db.face_templates.delete_one({"_id": employee_id})
     await log_audit(user, "face_removed", "employee", employee_id)
     return {"enrolled": False}
@@ -106,12 +115,14 @@ async def remove_face(employee_id: str, user=Depends(role_required("hr", "admin"
 @router.get("/policy")
 async def policy(user=Depends(role_required("employee"))):
     active = await enrolled(user["employee_id"])
-    return {"requireFace": settings.REQUIRE_FACE or active, "enrolled": active,
+    return {"requireFace": not settings.PUBLIC_DEMO and (settings.REQUIRE_FACE or active), "enrolled": active, "publicDemo": settings.PUBLIC_DEMO,
             "radius": (await get_settings())["radius_m"]}
 
 
 @router.post("/check-in")
 async def check_in(pos: Position, user=Depends(current_user)):
+    if settings.PUBLIC_DEMO:
+        raise HTTPException(403, "Real location disabled in public demo")
     if user["role"] != "employee" or settings.REQUIRE_FACE or await enrolled(user["employee_id"]):
         raise HTTPException(403, "Employee camera check-in required")
     s = await get_settings()
@@ -123,6 +134,19 @@ async def check_in(pos: Position, user=Depends(current_user)):
     r = await record(doc)
     return {"ok": True, "status": doc["status"], "time": now.isoformat(),
             "id": str(r.inserted_id)}
+
+@router.post("/demo-check-in")
+async def demo_check_in(user=Depends(role_required("employee"))):
+    if not settings.PUBLIC_DEMO:
+        raise HTTPException(404, "Demo check-in is not available here")
+    s = await get_settings()
+    now = datetime.now()
+    doc = {"employee_id": user["employee_id"], "date": now.date().isoformat(),
+           "check_in": now, "check_out": None, "source": "demo-simulated",
+           "status": _status_for(now, s)}
+    r = await record(doc)
+    return {"ok": True, "status": doc["status"], "time": now.isoformat(),
+            "id": str(r.inserted_id), "simulated": True}
 
 @router.post("/check-out")
 async def check_out(user=Depends(current_user)):
@@ -151,6 +175,8 @@ async def check_in_camera(
     accuracyM: float = Form(...),
     user=Depends(current_user),
 ):
+    if settings.PUBLIC_DEMO:
+        raise HTTPException(403, "Camera and location disabled in public demo")
     if user["role"] != "employee":
         raise HTTPException(403, "Only employees")
 
@@ -166,7 +192,13 @@ async def check_in_camera(
     dist = check_zone(pos, s)
     employee_id = user["employee_id"]
     template = await db.face_templates.find_one({"_id": employee_id})
-    if not template or template.get("model") != face.VERSION:
+    if not template:
+        raise HTTPException(403, "Face not enrolled. Contact HR.")
+    try:
+        from app import face
+    except ImportError:
+        raise HTTPException(503, "Install requirements-local.txt for local face verification")
+    if template.get("model") != face.VERSION:
         raise HTTPException(403, "Face not enrolled. Contact HR.")
     score = await run_in_threadpool(face.verify, employee_id, template["token"], await photo_bytes(image))
     if not score >= settings.FACE_THRESHOLD:

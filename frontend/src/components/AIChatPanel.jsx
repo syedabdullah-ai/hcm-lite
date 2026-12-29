@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import api from "../api";
+import api, { demoMode } from "../api";
 
 export default function AIChatPanel({ onClose }) {
   const [msgs, setMsgs] = useState([]);
@@ -26,14 +26,14 @@ export default function AIChatPanel({ onClose }) {
   return (
     <div style={styles.panel}>
       <div style={styles.header}>
-        <strong>🤖 AI Assistant</strong>
+        <strong>{demoMode ? "Demo data assistant" : "🤖 AI Assistant"}</strong>
         <button onClick={onClose} style={styles.close}>✕</button>
       </div>
 
       <div style={styles.body}>
         {msgs.length === 0 && (
           <div style={{ color: "#888", fontSize: 13 }}>
-            <p>Poocho kuch bhi:</p>
+            <p>{demoMode ? "Ask about fictional headcount, attendance, leave or payroll. Never enter personal data." : "Poocho kuch bhi:"}</p>
             <ul style={{ paddingLeft: 18 }}>
               <li>"Who is on leave today?"</li>
               <li>"How many sick leaves do I have left?"</li>
@@ -43,7 +43,7 @@ export default function AIChatPanel({ onClose }) {
         )}
         {msgs.map((m, i) => (
           <div key={i} style={m.role === "user" ? styles.user : styles.ai}>
-            {m.role === "ai" && <div style={{ fontSize: 10, color: "#94a3b8", marginBottom: 2 }}>AI · generated</div>}
+            {m.role === "ai" && <div style={{ fontSize: 10, color: "#94a3b8", marginBottom: 2 }}>{demoMode ? "Rule-based demo · no external AI" : "AI · generated"}</div>}
             <div>{m.text}</div>
           </div>
         ))}
@@ -56,7 +56,7 @@ export default function AIChatPanel({ onClose }) {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && send()}
-          placeholder="Ask anything…"
+          placeholder={demoMode ? "Ask about demo data…" : "Ask anything…"}
           style={styles.input}
         />
         <button onClick={send} disabled={busy} style={styles.send}>Send</button>
@@ -66,7 +66,7 @@ export default function AIChatPanel({ onClose }) {
 }
 
 const styles = {
-  panel: { position: "fixed", bottom: 80, right: 24, width: 380, height: 520, background: "#fff", borderRadius: 12, boxShadow: "0 8px 32px rgba(0,0,0,0.2)", display: "flex", flexDirection: "column", zIndex: 1000 },
+  panel: { position: "fixed", bottom: 80, right: 24, width: "min(380px, calc(100vw - 40px))", height: "min(520px, calc(100vh - 110px))", background: "#fff", borderRadius: 12, boxShadow: "0 8px 32px rgba(0,0,0,0.2)", display: "flex", flexDirection: "column", zIndex: 1000 },
   header: { display: "flex", justifyContent: "space-between", padding: 12, borderBottom: "1px solid #e5e7eb", alignItems: "center" },
   close: { background: "none", border: 0, cursor: "pointer", fontSize: 16 },
   body: { flex: 1, overflowY: "auto", padding: 12, display: "flex", flexDirection: "column", gap: 8 },

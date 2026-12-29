@@ -3,18 +3,20 @@ import Sidebar from "./Sidebar";
 import AIChatPanel from "./AIChatPanel";
 import AnnouncementBanner from "./AnnouncementBanner";
 import { useState } from "react";
+import { demoMode } from "../api";
 
 export default function Layout() {
   const [aiOpen, setAiOpen] = useState(false);
 
   return (
-    <div style={{ display: "flex" }}>
+    <div className="hcm-layout">
       <Sidebar />
-      <main style={{ flex: 1, padding: 24, background: "#f8fafc", minHeight: "100vh" }}>
+      <main className="hcm-main" style={{ background: "#f8fafc", minHeight: "100vh" }}>
+        {demoMode && <p className="demo-notice" role="status">Fictional portfolio demo · No real employee information, payroll, location or biometrics. External AI disabled.</p>}
         <AnnouncementBanner />
         <Outlet />
         <button onClick={() => setAiOpen(true)} style={aiBtn}>
-          🤖 Ask AI
+          {demoMode ? "Ask demo assistant" : "🤖 Ask AI"}
         </button>
         {aiOpen && <AIChatPanel onClose={() => setAiOpen(false)} />}
       </main>

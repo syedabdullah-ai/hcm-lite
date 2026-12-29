@@ -1,5 +1,5 @@
 ﻿import { lazy, Suspense, useEffect, useState } from "react";
-import api from "../api";
+import api, { demoMode } from "../api";
 
 const Camera = lazy(() => import("./CameraCheckin"));
 
@@ -17,6 +17,11 @@ export default function CheckIn({ onDone }) {
     setBusy(true);
     setError("");
     try {
+      if (demoMode || policy?.publicDemo) {
+        await api.post("/api/attendance/demo-check-in");
+        await onDone();
+        return;
+      }
       if (!navigator.geolocation) throw new Error("Location needs HTTPS and browser support.");
       const { coords } = await new Promise((resolve, reject) =>
         navigator.geolocation.getCurrentPosition(resolve, reject,
@@ -32,6 +37,7 @@ export default function CheckIn({ onDone }) {
     } finally { setBusy(false); }
   }
 
+  if (demoMode || policy?.publicDemo) return <div><button className="gps" disabled={busy || !policy} onClick={submit}>{busy ? "Recording…" : "Simulate check-in"}</button><p className="hint">Fictional attendance only. No camera or location access.</p>{error && <p role="alert">{error}</p>}</div>;
   if (policy?.requireFace && !policy.enrolled) return <p role="alert">Ask HR to enroll your face before checking in.</p>;
   if (policy?.requireFace) return <Suspense fallback="Loading camera..."><Camera onCheckedIn={onDone} /></Suspense>;
   return <div>

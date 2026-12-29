@@ -5,6 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, EmailStr, Field
 from bson import ObjectId
 from app.database import db
+from app.config import settings
+from app.demo import is_demo_email, DEMO_OFFICE_LAT, DEMO_OFFICE_LNG
 from app.security import hash_pw
 from app.deps import current_user, role_required
 from app.audit import log_audit
@@ -58,6 +60,8 @@ async def get_settings(user=Depends(role_required("admin", "hr"))):
 
 @router.put("/settings")
 async def put_settings(body: SettingsIn, user=Depends(role_required("admin"))):
+    if settings.PUBLIC_DEMO and (not body.company_name.startswith("Demo ") or body.office_lat != DEMO_OFFICE_LAT or body.office_lng != DEMO_OFFICE_LNG):
+        raise HTTPException(422, "Use a fictional Demo company; real office location is disabled.")
     weekend = parse_weekend(body.weekend)
     if not re.match(r"^(?:[01]\d|2[0-3]):[0-5]\d$", body.office_start):
         raise HTTPException(422, "office_start must be HH:MM")
@@ -208,6 +212,8 @@ class UserIn(BaseModel):
 
 @router.post("/users")
 async def create_user(body: UserIn, user=Depends(role_required("admin"))):
+    if settings.PUBLIC_DEMO and (not is_demo_email(str(body.email)) or len(body.password) < 12):
+        raise HTTPException(422, "Use a fictional example.com email and a temporary password of at least 12 characters.")
     if body.role != "hr":
         raise HTTPException(422, "Create employees through HR registration to link their profiles")
     if await db.users.find_one({"email": body.email.lower()}):
@@ -234,7 +240,7 @@ async def reset_user(user_id: str, user=Depends(role_required("admin"))):
     temp = secrets.token_urlsafe(16)
     await db.users.update_one(
         {"_id": ObjectId(user_id)},
-        {"$set": {"passwordHash": hash_pw(temp), "must_change_password": True}},
+        {"$set": {"passwordHash": hash_pw(temp), "must_change_password": True}, "$inc": {"token_version": 1}},
     )
     await log_audit(user, "reset_password", "user", user_id, before={"email": target["email"]})
     return {"ok": True, "temp_password": temp}

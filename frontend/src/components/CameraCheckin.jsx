@@ -1,5 +1,5 @@
 ﻿import { useEffect, useRef, useState } from "react";
-import api from "../api";
+import api, { demoMode } from "../api";
 
 export function FaceEnrollment({ employeeId }) {
   const url = "/api/attendance/faces/" + employeeId;
@@ -7,6 +7,7 @@ export function FaceEnrollment({ employeeId }) {
   const [consent, setConsent] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
+    if (demoMode) return;
     let active = true;
     api.get(url).then(r => { if (active) setEnrolled(r.data.enrolled); })
       .catch(() => { if (active) setError("Unable to load enrollment status."); });
@@ -23,6 +24,7 @@ export function FaceEnrollment({ employeeId }) {
     } catch { setError("Removal failed. Please retry."); }
   }
 
+  if (demoMode) return <p className="demo-notice">Face verification is disabled in the fictional public demo.</p>;
   return <section className="face-panel">
     <h3>Face verification</h3>
     {error && <p role="alert">{error}</p>}
@@ -58,7 +60,7 @@ export default function CameraCheckin({ enrollUrl, onCheckedIn }) {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || demoMode) return;
     let cancelled = false;
     let stream;
     const stop = () => stream?.getTracks().forEach(track => track.stop());
@@ -121,6 +123,7 @@ export default function CameraCheckin({ enrollUrl, onCheckedIn }) {
     } finally { setBusy(false); }
   }
 
+  if (demoMode) return <p className="demo-notice">Camera access is disabled.</p>;
   return <div className="face-camera">
     {!open && <button className="gps" onClick={() => { setOpen(true); setError(""); }}>
       {enrollUrl ? "Start enrollment" : "Check in with face and location"}

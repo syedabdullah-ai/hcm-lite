@@ -1,4 +1,5 @@
 import { NavLink, useNavigate } from "react-router-dom";
+import { useAuth } from "../context/useAuth";
 
 const menus = {
   admin: [
@@ -36,16 +37,17 @@ const menus = {
 };
 
 export default function Sidebar() {
-  const role = localStorage.getItem("role") || "employee";
+  const { user, logout: clearSession } = useAuth();
+  const role = user?.role || "employee";
   const nav = useNavigate();
 
   const logout = () => {
-    localStorage.clear();
+    clearSession();
     nav("/login", { replace: true });
   };
 
   return (
-    <aside style={styles.aside}>
+    <aside className="hcm-sidebar" style={styles.aside}>
       <h2 style={styles.brand}>HCM Lite</h2>
       <p style={styles.role}>Role: {role}</p>
       <nav style={styles.nav}>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import api from "../api";
+import api, { demoMode } from "../api";
 
 export default function SmartLeave({ onPrefill }) {
   const [text, setText] = useState("");
@@ -17,6 +17,7 @@ export default function SmartLeave({ onPrefill }) {
     finally { setBusy(false); }
   };
 
+  if (demoMode) return <p className="demo-notice">Use the manual fictional leave form. External AI is disabled in the public demo.</p>;
   return (
     <div style={{ marginBottom: 16 }}>
       <p style={{ fontSize: 14, color: "#64748b" }}>Or just type it: "I need next Monday and Tuesday off for my sister's wedding"</p>
