@@ -292,7 +292,7 @@ async def my_attendance_alias(user=Depends(current_user)):
     return await my_attendance(user)
 
 @router.get("/board")
-async def board(day: str = Query(alias="date"), user=Depends(role_required("hr", "admin"))):
+async def board(day: str = Query(alias="date"), user=Depends(role_required("hr"))):
     """Daily board: every active employee + their status for the given date."""
     try:
         d = date.fromisoformat(day)
@@ -355,7 +355,7 @@ async def summary(user=Depends(role_required("hr", "admin"))):
             "pending_corrections": pending_corrections}
 
 @router.get("/late-comers")
-async def late_comers(user=Depends(role_required("hr", "admin"))):
+async def late_comers(user=Depends(role_required("hr"))):
     """Top late-comers this month (aggregate from records, not hardcoded)."""
     month_start = date.today().replace(day=1).isoformat()
     pipeline = [
@@ -421,7 +421,7 @@ async def request_correction(body: CorrectionIn, user=Depends(current_user)):
     return {"ok": True, "id": str(r.inserted_id)}
 
 @router.get("/corrections")
-async def corrections_inbox(user=Depends(role_required("hr", "admin"))):
+async def corrections_inbox(user=Depends(role_required("hr"))):
     out = []
     async for c in db.corrections.find({"status": "pending"}).sort("created_at", 1):
         emp = await db.employees.find_one({"_id": _oid(c["employee_id"])})
@@ -441,7 +441,7 @@ class CorrectionDecide(BaseModel):
     comment: str = ""
 
 @router.post("/corrections/{cid}/decide")
-async def decide_correction(cid: str, body: CorrectionDecide, user=Depends(role_required("hr", "admin"))):
+async def decide_correction(cid: str, body: CorrectionDecide, user=Depends(role_required("hr"))):
     if body.decision not in ("approved", "rejected"):
         raise HTTPException(422, "decision must be approved or rejected")
     c = await db.corrections.find_one({"_id": _oid(cid)}) if _oid(cid) else None

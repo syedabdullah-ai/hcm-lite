@@ -87,7 +87,7 @@ async def main():
         assert row["source"] == "demo-simulated" and not {"accuracyM","distanceM","face_similarity","face_verified"} & set(row)
         print("PASS: no camera/GPS/CSV ingestion, synthetic check-in only")
         me = (await c.get("/api/auth/me", headers=employee)).json()
-        create = {"full_name": "Demo QA", "email":"qa@example.com", "code":"DEMO-002","join_date":"2026-01-01","basic_salary":50000}
+        create = {"full_name": "Demo QA", "email":"qa@example.com", "code":"DEMO-002","join_date":"2026-01-01"}
         for invalid_fields in ({"email":"someone@real-domain.com"},{"phone":"99999999999"}, {"address":"not allowed"}, {"gender":"not allowed"}, {"full_name":"Not a demo"}):
             r = await c.post("/api/employees", json={**create,**invalid_fields}, headers=admin)
             assert r.status_code == 422, r.text
@@ -95,16 +95,61 @@ async def main():
         r = await c.post("/api/employees", json=create, headers=admin)
         assert r.status_code == 200, r.text
         other_id = r.json()["employee_id"]
+        assert (await c.get("/api/employees/export",headers=admin)).status_code==403
+        assert (await c.get("/api/employees/export",headers=hr)).status_code==200
+        assert not {"salary","phone","address","gender","join_date"} & set((await c.get("/api/employees/"+other_id,headers=admin)).json())
+        assert (await c.put("/api/employees/"+other_id,json={"full_name":"Demo changed"},headers=admin)).status_code==403
+        assert (await c.put("/api/employees/"+other_id,json={"email":"changed@example.com"},headers=hr)).status_code==403
+        assert (await c.put("/api/employees/"+other_id,json={"full_name":"Demo changed"},headers=hr)).status_code==200
+        assert (await c.put("/api/payroll/structure/"+other_id,json={"basic":50000},headers=admin)).status_code==403
+        assert (await c.put("/api/payroll/structure/"+other_id,json={"basic":50000},headers=hr)).status_code==200
+        for route in ("/api/analytics/hr","/api/attendance/board?date=2027-01-01","/api/attendance/late-comers","/api/attendance/corrections"):
+            assert (await c.get(route,headers=admin)).status_code==403
+            assert (await c.get(route,headers=hr)).status_code==200
+        assert (await c.get("/api/attendance/summary",headers=admin)).status_code==200
+        assert all("before" not in row and "after" not in row for row in (await c.get("/api/admin/audit",headers=admin)).json())
         assert (await c.get("/api/employees/"+other_id, headers=employee)).status_code == 403
         assert (await c.put("/api/employees/"+me["id"], json={"phone":"not allowed"}, headers=employee)).status_code == 422
         assert (await c.post("/api/admin/users",headers=admin,json={"email":"someone@real-domain.com","role":"hr","password":secrets.token_urlsafe(24)})).status_code == 422
         settings = (await c.get("/api/admin/settings", headers=admin)).json()
-        assert (await c.put("/api/admin/settings",json={**settings,"office_lat":1.0},headers=admin)).status_code == 422
-        assert (await c.put("/api/admin/settings",json={**settings,"office_lat":0.001,"radius_m":300},headers=hr)).status_code == 403
-        changed = await c.put("/api/admin/settings",json={**settings,"office_lat":0.001,"radius_m":300},headers=admin)
+        assert (await c.put("/api/admin/settings",json={**settings,"office_lat":91.0},headers=admin)).status_code == 422
+        assert (await c.put("/api/admin/settings",json={**settings,"office_lat":24.86,"office_lng":67.00,"radius_m":300},headers=hr)).status_code == 403
+        changed = await c.put("/api/admin/settings",json={**settings,"office_lat":24.86,"office_lng":67.00,"radius_m":300},headers=admin)
         assert changed.status_code == 200, changed.text
         assert (await c.get("/api/attendance/policy",headers=employee)).json()["radius"] == 300
         print("PASS: admin-only provisioning and fictional geofence, no contacts/location, employee scope")
+        # Use a clean fictional record in mocked Mongo; exercise the real role gate.
+        for actor,role in ((admin,"admin"),(hr,"hr")):
+            assert (await c.get("/api/leave/inbox",headers=actor)).status_code==200
+            for decision in ("approved","rejected"):
+                leave_id=ObjectId()
+                await db.leave_requests.insert_one({"_id":leave_id,"employee_id":me["id"],
+                    "employee":{"full_name":"Demo Employee"},"leave_type":{"name":"Annual"},
+                    "start_date":"2027-01-04","end_date":"2027-01-04","days":1,
+                    "status":"pending","created_at":datetime.utcnow()})
+                path=f"/api/leave/{leave_id}/decide"
+                assert (await c.get("/api/leave/inbox",headers=employee)).status_code==403
+                assert (await c.post(path,json={"decision":decision},headers=employee)).status_code==403
+                assert (await c.delete(f"/api/leave/{leave_id}",headers=admin)).status_code==403
+                response=await c.post(path,json={"decision":decision},headers=actor)
+                assert response.status_code==200,response.text
+                row=await db.leave_requests.find_one({"_id":leave_id})
+                assert row["status"]==decision and row["decided_by"]
+                assert await db.audit_logs.find_one({"entity_id":str(leave_id),"actor_role":role,"action":decision})
+                assert (await c.post(path,json={"decision":"approved"},headers=actor)).status_code==422
+        # Both authorized roles compete for a pending decision; only one can change it.
+        race_id=ObjectId()
+        await db.leave_requests.insert_one({"_id":race_id,"employee_id":me["id"],"leave_type":{"name":"Annual"},
+            "start_date":"2027-01-04","end_date":"2027-01-04","status":"pending","created_at":datetime.utcnow()})
+        decisions=await asyncio.gather(c.post(f"/api/leave/{race_id}/decide",json={"decision":"approved"},headers=admin),
+            c.post(f"/api/leave/{race_id}/decide",json={"decision":"rejected"},headers=hr))
+        assert sorted(r.status_code for r in decisions)==[200,422]
+        assert await db.audit_logs.count_documents({"entity_id":str(race_id)})==1
+        assert (await c.post("/api/ai/chat",json={"message":"late comers"},headers=admin)).json()["tools_used"]==["get_attendance_summary"]
+        from app.ai import t_get_late_comers,t_search_employees
+        admin_doc=await db.users.find_one({"role":"admin"})
+        assert "error" in await t_get_late_comers(admin_doc) and "error" in await t_search_employees(admin_doc,"Demo")
+        print("PASS: Shared Admin/HR leave decisions, atomic first decision, HR-only operational details")
         run_id = ObjectId()
         await db.payroll_runs.insert_one({"_id":run_id,"month":"2026-01","status":"draft"})
         await db.payslips.insert_one({"employee_id":me["id"],"month":"2026-01","run_id":str(run_id),"net":1234})

@@ -75,16 +75,21 @@ export default function App() {
               <Route path="/admin/announcements" element={<Announcements />} />
             </Route>
 
-            {/* HR + Admin (leave approval & attendance board are HR duties; admins can also act) */}
+            {/* Shared directory and leave decisions (Admin or HR) */}
             <Route element={<ProtectedRoute allowedRoles={["hr", "admin"]} />}>
               <Route path="/hr/employees" element={<Employees />} />
               <Route path="/hr/employees/:id" element={<Employee360 />} />
-              <Route path="/hr/dashboard" element={<HRDashboard />} />
-              <Route path="/hr/attendance" element={<AttendanceBoard />} />
               <Route path="/hr/leave" element={<LeaveApprovals />} />
-              <Route path="/hr/salary" element={<SalaryStructures />} />
-              <Route path="/hr/payroll" element={<PayrollRun />} />
+            </Route>
+
+            {/* HR-only operational workflows */}
+            <Route element={<ProtectedRoute allowedRoles={["hr"]} />}>
+              <Route path="/hr/export" element={<CSVImport />} />
               <Route path="/hr/announcements" element={<Announcements />} />
+              <Route path="/hr/payroll" element={<PayrollRun />} />
+              <Route path="/hr/salary" element={<SalaryStructures />} />
+              <Route path="/hr/attendance" element={<AttendanceBoard />} />
+              <Route path="/hr/dashboard" element={<HRDashboard />} />
             </Route>
 
             {/* Employee only */}

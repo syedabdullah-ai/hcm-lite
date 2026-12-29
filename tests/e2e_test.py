@@ -134,11 +134,12 @@ async def main():
         for i, (nm, sal) in enumerate([("Ali Raza", 100000), ("Sara Khan", 120000)]):
             r = await c.post("/api/employees", json={"full_name": nm, "email": f"emp{i}@t.com",
                 "code": f"EMP{i+1}", "department_id": DEPS["IT"], "designation_id": DES["Developer"],
-                "join_date": "2026-10-01", "basic_salary": sal, "gender": "Male" if i == 0 else "Female"},
+                "join_date": "2026-10-01"},
                 headers=AT)
             if i == 0: initial_password = r.json()["temp_password"]
             ok(f"register {nm}", r.status_code == 200 and r.json().get("temp_password"), r.text)
             emps.append(r.json())
+            assert (await c.put("/api/payroll/structure/"+r.json()["employee_id"],json={"basic":sal},headers=HT)).status_code==200
         r = await c.get("/api/employees?q=ali&page=1&limit=20", headers=HT)
         ok("search paging shape", r.json()["total"] == 1 and r.json()["items"][0]["full_name"] == "Ali Raza", r.text)
         r = await c.get("/api/employees?q=&page=1&limit=20", headers=HT)
@@ -149,9 +150,9 @@ async def main():
         ok("HR cannot create employee account", r.status_code == 403)
 
         # CSV dry-run (one good + one bad row)
-        csv = ("full_name,email,code,department,designation,join_date,basic_salary\n"
-               "Hassan Ali,hassan@t.com,EMP9,IT,Developer,2026-10-01,90000\n"
-               "Bad Row,bad-email,EMP10,IT,Developer,2026-13-45,-5\n")
+        csv = ("full_name,email,code,department,designation,join_date\n"
+               "Hassan Ali,hassan@t.com,EMP9,IT,Developer,2026-10-01\n"
+               "Bad Row,bad-email,EMP10,IT,Developer,2026-13-45\n")
         r = await c.post("/api/employees/import?dry_run=true",
                          files={"file": ("t.csv", io.BytesIO(csv.encode()), "text/csv")}, headers=AT)
         j = r.json()
@@ -160,6 +161,9 @@ async def main():
         r = await c.post("/api/employees/import?dry_run=false",
                          files={"file": ("t.csv", io.BytesIO(csv.encode()), "text/csv")}, headers=AT)
         ok("csv import created 1", r.json()["created"] == 1, r.text)
+        imported=(await c.get("/api/employees?q=hassan",headers=HT)).json()["items"][0]["id"]
+        ok("HR sets imported salary",(await c.put("/api/payroll/structure/"+imported,json={"basic":90000},headers=HT)).status_code==200)
+        ok("Admin cannot export private HR records",(await c.get("/api/employees/export",headers=AT)).status_code==403)
         r = await c.get("/api/employees/export", headers=HT)
         ok("csv export", r.status_code == 200 and "Hassan" in r.text)
 
@@ -217,6 +221,12 @@ async def main():
         other_id = r.json()["items"][0]["id"]
         r = await c.get(f"/api/employees/{other_id}", headers=ET)
         ok("employee blocked from other profile", r.status_code == 403, r.text)
+        admin_view=(await c.get("/api/employees/"+other_id,headers=AT)).json()
+        ok("Admin account view redacts private fields",not {"salary","phone","address","gender","join_date"}&set(admin_view))
+        ok("Admin cannot edit HR profile",(await c.put("/api/employees/"+other_id,json={"full_name":"No"},headers=AT)).status_code==403)
+        ok("HR cannot desync linked identity",(await c.put("/api/employees/"+other_id,json={"email":"other@t.com"},headers=HT)).status_code==403)
+        ok("HR can edit routine profile",(await c.put("/api/employees/"+other_id,json={"phone":"test"},headers=HT)).status_code==200)
+        ok("Employee cannot update another profile",(await c.put("/api/employees/"+other_id,json={"phone":"test"},headers=ET)).status_code==403)
         r = await c.get("/api/admin/settings", headers=ET)
         ok("employee blocked from settings", r.status_code == 403)
         r = await c.get("/api/admin/users", headers=ET)
@@ -247,6 +257,9 @@ async def main():
         cid = r.json()["id"]
         r = await c.get("/api/attendance/corrections", headers=HT)
         ok("HR sees corrections", len(r.json()) == 1, r.text)
+        for actor,name in [(AT,"Admin"),(ET,"employee")]:
+            ok(name+" cannot see corrections inbox",(await c.get("/api/attendance/corrections",headers=actor)).status_code==403)
+            ok(name+" cannot decide corrections",(await c.post(f"/api/attendance/corrections/{cid}/decide",json={"decision":"approved"},headers=actor)).status_code==403)
         r = await c.post(f"/api/attendance/corrections/{cid}/decide",
                          json={"decision": "approved", "comment": "ok"}, headers=HT)
         ok("approve correction", r.status_code == 200, r.text)
@@ -268,13 +281,42 @@ async def main():
             "start_date": "2026-11-09", "end_date": "2026-11-09", "reason": "sat"}, headers=ET)
         # 2026-11-09 is a Monday — should succeed; test weekend-only separately
         ok("single day leave", r.status_code == 200, r.text)
+        rejected_id = r.json()["id"]
         r = await c.post("/api/leave/apply", json={"leave_type_id": bal[0]["leave_type_id"],
             "start_date": "2026-11-07", "end_date": "2026-11-08", "reason": "weekend"}, headers=ET)
         ok("weekend-only 422", r.status_code == 422, r.text)
+        r = await c.get("/api/leave/inbox", headers=ET)
+        ok("Employee cannot see leave inbox", r.status_code == 403)
+        for decision in ("approved", "rejected"):
+            r = await c.post(f"/api/leave/{lid}/decide",json={"decision":decision},headers=ET)
+            ok(f"Employee cannot decide leave ({decision})",r.status_code==403)
+        ok("Admin sees shared leave inbox",(await c.get("/api/leave/inbox",headers=AT)).status_code==200)
+        r = await c.delete(f"/api/leave/{lid}", headers=AT)
+        ok("Admin cannot bypass leave decision by cancellation", r.status_code == 403)
+        r = await c.delete(f"/api/leave/{lid}", headers=HT)
+        ok("HR must decide, not cancel employee leave", r.status_code == 403)
         r = await c.get("/api/leave/inbox", headers=HT)
         ok("HR inbox", len(r.json()) >= 2, r.text)
         r = await c.post(f"/api/leave/{lid}/decide", json={"decision": "approved", "comment": "enjoy"}, headers=HT)
         ok("HR approves", r.status_code == 200, r.text)
+        r = await c.post(f"/api/leave/{rejected_id}/decide", json={"decision":"rejected","comment":"Not available"}, headers=HT)
+        ok("HR rejects", r.status_code == 200, r.text)
+        sick=next(b["leave_type_id"] for b in bal if b["type"]=="Sick")
+        for d,decision in [("2026-11-16","approved"),("2026-11-17","rejected")]:
+            r=await c.post("/api/leave/apply",json={"leave_type_id":sick,"start_date":d,"end_date":d},headers=ET)
+            decision_id=r.json()["id"]
+            r=await c.post(f"/api/leave/{decision_id}/decide",json={"decision":decision},headers=AT)
+            ok("Admin "+decision,r.status_code==200,r.text)
+            ok("HR cannot overwrite Admin decision",(await c.post(f"/api/leave/{decision_id}/decide",json={"decision":"approved"},headers=HT)).status_code==422)
+
+        r = await c.post(f"/api/leave/{lid}/decide", json={"decision":"rejected"}, headers=HT)
+        ok("Decided leave cannot be overwritten", r.status_code == 422)
+        r = await c.get("/api/leave/my",headers=ET)
+        ok("Employee sees both own decisions", {x["status"] for x in r.json()} >= {"approved","rejected"})
+        r = await c.post("/api/leave/apply", json={"leave_type_id":bal[0]["leave_type_id"],"start_date":"2026-11-12","end_date":"2026-11-12"},headers=ET)
+        own_id=r.json()["id"]
+        r = await c.delete(f"/api/leave/{own_id}",headers=ET)
+        ok("Employee can cancel their own pending leave",r.status_code==200)
         r = await c.get("/api/leave/balance", headers=ET)
         used = [b for b in r.json() if b["type"] == "Annual"][0]["used"]
         ok("balance updated", used == 3, r.text)
@@ -292,6 +334,9 @@ async def main():
         r = await c.get("/api/attendance/late-comers", headers=HT)
         ok("late-comers list", r.status_code == 200, r.text)
 
+        ok("Admin cannot see individual attendance board",(await c.get("/api/attendance/board?date=2026-10-27",headers=AT)).status_code==403)
+        ok("Admin cannot see named latecomers",(await c.get("/api/attendance/late-comers",headers=AT)).status_code==403)
+        ok("Admin retains aggregate attendance",(await c.get("/api/attendance/summary",headers=AT)).status_code==200)
         # ---------- M6 payroll ----------
         r = await c.get("/api/payroll/structure/" + other_id, headers=HT)
         ok("get structure", r.status_code == 200 and r.json()["basic"] == 120000, r.text)
@@ -305,11 +350,19 @@ async def main():
         ok("run detail payslips", det["status"] == "draft" and len(det["payslips"]) >= 3, r.text)
         slip = det["payslips"][0]
         ok("gross = 1.5 x basic", abs(slip["gross"] - slip["basic"] * 1.5) < 0.01, str(slip))
-        r = await c.post(f"/api/payroll/run/{run_id}/finalize", headers=HT)
+        revision=det["revision"]
+        ok("Admin cannot read employee salary",(await c.get("/api/payroll/structure/"+other_id,headers=AT)).status_code==403)
+        ok("Admin cannot edit employee salary",(await c.put("/api/payroll/structure/"+other_id,json={"basic":1},headers=AT)).status_code==403)
+        ok("Admin cannot create payroll draft",(await c.post("/api/payroll/run",json={"month":"2026-10"},headers=AT)).status_code==403)
+        ok("Admin cannot read individual draft slips",(await c.get(f"/api/payroll/run/{run_id}",headers=AT)).status_code==403)
+        runs=(await c.get("/api/payroll/runs",headers=AT)).json()
+        ok("Admin may review aggregate payroll totals",runs[0]["revision"]==revision and "payslips" not in runs[0])
+        ok("Stale approval revision rejected",(await c.post(f"/api/payroll/run/{run_id}/finalize",headers=AT,json={"revision":revision+1})).status_code==409)
+        r = await c.post(f"/api/payroll/run/{run_id}/finalize", headers=HT,json={"revision":revision})
         ok("HR cannot finalize", r.status_code == 403, r.text)
-        r = await c.post(f"/api/payroll/run/{run_id}/finalize", headers=AT)
+        r = await c.post(f"/api/payroll/run/{run_id}/finalize", headers=AT,json={"revision":revision})
         ok("admin finalize", r.status_code == 200, r.text)
-        r = await c.post(f"/api/payroll/run/{run_id}/finalize", headers=AT)
+        r = await c.post(f"/api/payroll/run/{run_id}/finalize", headers=AT,json={"revision":revision})
         ok("double finalize 422", r.status_code == 422, r.text)
         r = await c.post("/api/payroll/run", json={"month": "2026-10"}, headers=HT)
         ok("regenerate over finalized blocked", r.status_code == 422, r.text)
@@ -319,7 +372,8 @@ async def main():
         r = await c.get(f"/api/payroll/payslip/{pid}/pdf", headers=ET)
         ok("payslip PDF", r.status_code == 200 and r.content[:4] == b"%PDF", r.text[:100])
         r = await c.get(f"/api/payroll/payslip/{pid}/pdf", headers=AT)
-        ok("admin can fetch any PDF", r.status_code == 200 and r.content[:4] == b"%PDF")
+        ok("Admin cannot fetch individual PDF", r.status_code == 403)
+        ok("HR may access finalized PDF",(await c.get(f"/api/payroll/payslip/{pid}/pdf",headers=HT)).status_code==200)
 
         # ---------- M7 analytics ----------
         r = await c.get("/api/analytics/hr", headers=HT)
@@ -327,6 +381,7 @@ async def main():
         ok("attendance rate number", isinstance(j["kpi"]["attendance_rate"], (int, float)))
         r = await c.get("/api/analytics/hr?department=" + DEPS["IT"], headers=HT)
         ok("dept filter", r.status_code == 200, r.text)
+        ok("Admin cannot load HR operational dashboard",(await c.get("/api/analytics/hr",headers=AT)).status_code==403)
         r = await c.get("/api/analytics/admin", headers=AT)
         j = r.json(); ok("admin analytics", j["kpi"]["headcount"] >= 3 and "headcount_by_dept" in j, str(j)[:200])
         r = await c.get("/api/analytics/admin", headers=HT)
@@ -339,6 +394,7 @@ async def main():
         ok("employee reads announcement", any(a["title"] == "Office party" for a in r.json()))
         r = await c.get("/api/admin/audit", headers=AT)
         j = r.json()
+        ok("Audit response hides confidential values",all("before" not in item and "after" not in item for item in r.json()))
         ok("audit log entries", len(j) >= 5 and all("action" in a for a in j), str(len(j)))
         r = await c.get("/api/admin/audit", headers=HT)
         ok("HR blocked from audit", r.status_code == 403)

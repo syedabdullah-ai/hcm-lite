@@ -21,6 +21,7 @@ async def list_announcements(user=Depends(current_user)):
             "title": a.get("title", ""),
             "body": a.get("body", ""),
             "author": a.get("author", ""),
+            "author_role":a.get("author_role",""),
             "created_at": a["created_at"].isoformat() if isinstance(a.get("created_at"), datetime) else a.get("created_at"),
         })
     return out
@@ -28,7 +29,7 @@ async def list_announcements(user=Depends(current_user)):
 @router.post("/announcements")
 async def create_announcement(body: AnnouncementIn, user=Depends(role_required("admin", "hr"))):
     doc = {"title": body.title.strip(), "body": body.body.strip(),
-           "author": user.get("email", ""), "created_by": str(user["_id"]),
+           "author": user.get("email", ""), "author_role":user["role"], "created_by": str(user["_id"]),
            "created_at": datetime.utcnow()}
     r = await db.announcements.insert_one(doc)
     await log_audit(user, "create", "announcement", r.inserted_id, after={"title": doc["title"]})

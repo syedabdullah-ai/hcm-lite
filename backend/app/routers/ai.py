@@ -47,5 +47,5 @@ async def logs(user=Depends(role_required("admin")), limit: int = 50):
     async for a in db.ai_logs.find().sort("at", -1).limit(min(limit, 200)):
         a["_id"] = str(a["_id"])
         a["at"] = a["at"].isoformat() if hasattr(a.get("at"), "isoformat") else a.get("at")
-        out.append(a)
+        out.append({k:a.get(k) for k in ("_id","at","user_id","role","tools","seconds","ok")})
     return out

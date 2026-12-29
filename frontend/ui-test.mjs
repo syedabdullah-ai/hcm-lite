@@ -21,11 +21,13 @@ try {
     let enrolled=false, selectedAvatar, checkIn, setting={company_name:"Demo Company",office_start:"09:00",grace_minutes:15,weekend:"Sat-Sun",office_lat:demo?0:24.86,office_lng:demo?0:67,radius_m:150};
     await page.route("**/*", async route => {
       const url=new URL(route.request().url()), path=url.pathname, method=route.request().method();
+      if(url.hostname==="tile.openstreetmap.org")return route.fulfill({contentType:"image/png",body:Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jNqUAAAAASUVORK5CYII=","base64")});
       if (!path.startsWith("/api/")) return url.href.startsWith(base) ? route.continue():route.abort();
       const headers={"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"GET, POST, PUT, DELETE, OPTIONS"};
       const reply=(body,status=200)=>route.fulfill({status,headers,contentType:"application/json",body:JSON.stringify(body)});
       if(method==="OPTIONS")return reply({});
       if(path.endsWith("/setup/status"))return reply({setupComplete:true,publicDemo:demo});
+      if(path.endsWith("/analytics/admin"))return reply({kpi:{headcount:1,attrition_ytd:0,payroll_cost:0,avg_salary:0,avg_tenure_months:0},gender_split:{},headcount_by_dept:[],payroll_by_month:[],avg_salary_by_designation:[],audit_feed:[]});
       if(path.endsWith("/attendance/policy"))return reply({requireFace:true,enrolled,radius:setting.radius_m,publicDemo:demo,officeLat:setting.office_lat,officeLng:setting.office_lng});
       if(path.endsWith("/admin/settings")) {
         if(method==="PUT")setting=route.request().postDataJSON();
@@ -61,23 +63,28 @@ try {
     await page.goto(base+"login");
     await page.evaluate(()=>{localStorage.setItem("role","admin");localStorage.setItem("token","fixture");});
     await page.goto(base+"admin/company");
-    if(demo){
-      await page.getByRole("button",{name:"Pin 3",exact:true}).click();
-      assert.equal(await page.getByRole("button",{name:"Pin 3",exact:true}).getAttribute("aria-pressed"),"true");
-    }else{
-      await page.locator(".leaflet-container").click({position:{x:120,y:130}});
-      await page.getByText("Office centre selected").waitFor();
-      await page.getByText("Use my location").click();
-    }
+    await page.locator(".leaflet-container").click({position:{x:120,y:130}});
+    await page.getByText("Office centre selected").waitFor();
+    if(demo)assert.equal(await page.getByText("Use my location").count(),0);
+    else await page.getByText("Use my location").click();
     await page.getByRole("button",{name:"300 m",exact:true}).click();
     await page.getByRole("button",{name:"Save Settings",exact:true}).click();
     await page.getByText("✔ Saved").waitFor();
     assert.equal(Number(setting.radius_m),300);
-    if(demo)assert.equal(setting.office_lat,.001);
+    if(demo)assert.ok(Number.isFinite(setting.office_lat) && Number.isFinite(setting.office_lng) && (setting.office_lat!==0 || setting.office_lng!==0));
+    await page.getByRole("link",{name:"Leave Approvals",exact:true}).click();
+    await page.getByRole("heading",{name:"Leave Approvals",exact:true}).waitFor();
+    for (const blocked of ["hr/attendance","hr/salary","hr/payroll","hr/dashboard","hr/export"]){
+      await page.goto(base+blocked);
+      await page.waitForURL("**/admin/dashboard");
+      assert.equal(await page.getByRole("heading",{name:"Leave Approvals",exact:true}).count(),0);
+    }
     await page.evaluate(()=>localStorage.setItem("role","hr"));
     await page.goto(base+"hr/employees");
     await page.getByRole("heading",{name:"Employees (0)"}).waitFor();
     assert.equal(await page.getByRole("link",{name:"+ Register"}).count(),0);
+    await page.getByRole("link",{name:"Leave Approvals",exact:true}).click();
+    await page.getByRole("heading",{name:"Leave Approvals",exact:true}).waitFor();
     await page.evaluate(()=>localStorage.setItem("role","employee"));
     await page.goto(base+"employee/attendance");
     await page.waitForURL("**/employee/enroll");

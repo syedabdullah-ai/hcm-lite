@@ -81,7 +81,7 @@ async def t_get_attendance_summary(user: dict, from_: str = "", to: str = "") ->
             "on_leave_days": on_leave, "attendance_rate_pct": rate}
 
 async def t_get_late_comers(user: dict, month: str = "") -> dict:
-    if user["role"] not in ("admin", "hr"):
+    if user["role"] != "hr":
         return {"error": "Not permitted for your role."}
     month_start = (month + "-01") if month else date.today().replace(day=1).isoformat()
     pipeline = [
@@ -150,7 +150,9 @@ async def t_get_payroll_summary(user: dict, month: str = "") -> dict:
             "note": "Tax slabs: 0–600k nil; 5% to 1.2M; 30k+15% to 2.4M; 210k+25% to 3.6M; 510k+35% above."}
 
 async def t_search_employees(user: dict, q: str) -> dict:
-    if user["role"] in ("admin", "hr"):
+    if user["role"] == "admin":
+        return {"error": "Use the Admin account directory for identity/security. HR handles operational employee details."}
+    if user["role"] == "hr":
         import re as _re
         rx = _re.compile(_re.escape(q), _re.IGNORECASE)
         items = []
@@ -167,7 +169,7 @@ async def t_search_employees(user: dict, q: str) -> dict:
             return {"results": [{"name": e.get("full_name"), "code": e.get("code"),
                                  "department": e.get("department")}]}
     return {"error": "Employees can only look up their own profile. "
-                     "Company data is available to HR and Admin."}
+                     "Contact HR for employee records."}
 
 TOOLS_SPEC = [
     {"type": "function", "function": {
@@ -241,7 +243,7 @@ async def system_prompt(user: dict) -> str:
         for t in types)
     role = user["role"]
     scope_line = {
-        "admin": "You have access to ALL company data via tools.",
+        "admin": "You may read aggregate company headcount, attendance, leave and payroll totals. HR handles named operational employee details and attendance corrections. HR and Admin may decide leave in the shared inbox. Admin independently approves payroll; tools cannot mutate records.",
         "hr": "You have access to HR data (employees, attendance, leave, payroll) via tools.",
         "employee": "You can ONLY access your own data. Never reveal another employee's salary "
                     "or personal details — politely refuse. Use get_my_leave_balance for your own leave.",
@@ -287,6 +289,8 @@ async def chat(user: dict, message: str) -> dict:
             return {"answer": "Ask about your own leave balance or finalized payslip. Company data is private.", "tools_used": [], "ai": False}
         if not selected:
             return {"answer": "Demo assistant: ask about headcount, attendance, leave or payroll. No external AI is used.", "tools_used": [], "ai": False}
+        if role == "admin" and selected == "get_late_comers":
+            selected = "get_attendance_summary"
         result = await run_tool(selected, {}, user)
         if role == "employee" and selected == "get_payroll_summary":
             answer = "Your own finalized payslip only: " + json.dumps(result, default=str)

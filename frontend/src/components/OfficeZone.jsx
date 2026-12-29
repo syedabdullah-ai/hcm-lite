@@ -1,6 +1,5 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import DemoZone from "./DemoZone";
 import { demoMode } from "../api";
 import "leaflet/dist/leaflet.css";
 
@@ -10,15 +9,14 @@ export default function OfficeZone({ form, setForm }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { office_lat: lat, office_lng: lng, radius_m: radius } = form;
-  const selected = lat !== "" && lng !== "";
+  const selected = lat !== "" && lng !== "" && !(demoMode && Number(lat)===0 && Number(lng)===0);
 
   useEffect(() => {
-    if (demoMode) return;
-    const map = L.map(host.current, { scrollWheelZoom: false, maxZoom: 20 })
+    const map = L.map(host.current, { scrollWheelZoom: true, maxZoom: 19 })
       .setView([24.8607, 67.0011], 12);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-      maxNativeZoom: 19, maxZoom: 20,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+      maxNativeZoom: 19, maxZoom: 19,
     }).on("tileerror", () => setError("Map tiles unavailable. Check your connection.")).addTo(map);
     const circle = L.circle([0,0], { radius: 150, color: "#047857", fillOpacity: .18, weight: 2 });
     const pin = L.circleMarker([0,0], { radius: 7, color: "white", fillColor: "#065f46", fillOpacity: 1 });
@@ -34,7 +32,7 @@ export default function OfficeZone({ form, setForm }) {
   }, [setForm]);
 
   useEffect(() => {
-    if (demoMode || !selected || !layers.current) return;
+    if (!selected || !layers.current) return;
     const { map, circle, pin } = layers.current;
     circle.setLatLng([lat,lng]).setRadius(Math.min(10000, Math.max(10, Number(radius)))).addTo(map);
     pin.setLatLng([lat,lng]).addTo(map);
@@ -53,15 +51,10 @@ export default function OfficeZone({ form, setForm }) {
     { enableHighAccuracy: true, timeout: 12000 });
   }
 
-  if (demoMode) return <section className="zone">
-    <p>Choose a fictional office pin, then set the allowed radius. No live GPS or map service is used.</p>
-    <DemoZone lat={lat} lng={lng} radius={radius} setPin={(a,b) => setForm(old => ({...old, office_lat:a, office_lng:b}))} />
-    <label>Radius in metres <input required type="number" min="10" max="10000" value={radius} onChange={e => setForm({...form, radius_m:e.target.value})}/></label>
-    {[50,100,150,300,500].map(r => <button key={r} type="button" aria-pressed={Number(radius)===r} onClick={() => setForm({...form,radius_m:r})}>{r} m</button>)}
-  </section>;
   return <section className="zone">
-    <button type="button" disabled={busy} onClick={locate}>{busy ? "Locating..." : "Use my location"}</button>
-    <p>Tap the office on the map. The green circle shows where check-in is allowed.</p>
+    {!demoMode && <button type="button" disabled={busy} onClick={locate}>{busy ? "Locating..." : "Use my location"}</button>}
+    {demoMode && <p className="demo-notice">Portfolio simulation: select a public landmark as a fictional office. Do not mark a home or actual employee location. Interactive OpenStreetMap tiles show the selected public area; your device GPS is never accessed.</p>}
+    <p>Pan and zoom, then click the office location. The green circle shows the allowed radius.</p>
     <div ref={host} style={{ height: 300, borderRadius: 12, isolation: "isolate" }} />
     {error && <p role="alert">{error}</p>}
     <p aria-live="polite">{selected ? "Office centre selected" : "Choose a point to continue"}</p>

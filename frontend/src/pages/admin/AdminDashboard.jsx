@@ -63,7 +63,7 @@ export default function AdminDashboard() {
         <StatCard title="Headcount" value={k.headcount} />
         <StatCard title="Attrition YTD" value={`${k.attrition_ytd}%`} accent={k.attrition_ytd > 10 ? "#dc2626" : "#16a34a"} />
         <StatCard title="Payroll Cost (YTD)" value={`Rs ${k.payroll_cost.toLocaleString()}`} />
-        <StatCard title="Avg Salary (gross)" value={`Rs ${Math.round(k.avg_salary).toLocaleString()}`} />
+        <StatCard title="Avg Salary (gross)" value={k.avg_salary == null ? "Private cohort" : `Rs ${Math.round(k.avg_salary).toLocaleString()}`} />
         <StatCard title="Avg Tenure" value={`${k.avg_tenure_months.toFixed(1)} mo`} />
       </div>
 
@@ -94,6 +94,7 @@ export default function AdminDashboard() {
 
         <div style={card}>
           <h3 style={{ marginTop: 0 }}>Avg Gross by Designation</h3>
+          {data.avg_salary_by_designation.length===0 && <p className="hint">Small private cohorts are hidden.</p>}
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={data.avg_salary_by_designation}>
               <XAxis dataKey="designation" fontSize={12} />

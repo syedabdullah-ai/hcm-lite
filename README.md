@@ -71,7 +71,7 @@ override with a `VITE_API_URL` env var if needed).
 1. On a **fresh database**, opening the app redirects you to **First Run Setup**.
 2. Enter company name, **admin email + password**, and the office location
    (📍 "Use my current location" fills GPS automatically).
-3. Log in as the admin → create HR logins, departments, designations and holidays. Register employees from the Admin menu to create linked logins. HR cannot create employee logins.
+3. Log in as the admin → create HR logins, departments, designations and holidays. Register employees from the Admin menu to create linked logins. HR cannot create employee logins; HR completes the private profile and salary.
 
 ### Demo accounts created by the flow
 
@@ -82,6 +82,17 @@ override with a `VITE_API_URL` env var if needed).
 | Employee | Admin → Register Employee | unique temporary password → forced change → mandatory self-enrollment |
 
 ---
+
+
+### Role boundaries — least privilege
+
+| Role | Allowed | Not allowed |
+|---|---|---|
+| Admin / owner | System/company settings, office pin + radius, master departments/designations/holidays/leave policy, account provisioning/import, login reset/deactivation, enrollment reset, minimal account directory/security audit, aggregate dashboard (small private salary cohorts suppressed) and independent payroll approval, shared leave inbox/approval/rejection, announcements | HR attendance inboxes or decisions, private HR profile/export, individual salary/payslip details, drafting payroll |
+| HR | Routine employee records and export, salary structures, payroll draft generation/details, attendance board/corrections, shared leave inbox/approve/reject, HR analytics, announcements; read master settings and enrollment status | Account creation/import/login reset, email/code mutation, enrollment reset, system settings/geofence mutation, payroll final approval |
+| Employee | Own account/password, consented private-mode self-enrollment, own profile/contact fields, face + geofence attendance, own leave requests/cancel pending, own finalized payslips, announcements/notifications | Other employee records, HR decisions, payroll or admin operations |
+
+Admin provisions accounts with salary unset; HR sets the salary before processing. HR drafts payroll, Admin reviews only aggregate totals and independently approves the exact draft revision. Finalized runs cannot be regenerated; partial builds cannot be approved. In a real organization, use a distinct Finance/Payroll approver and independent approval controls. The portfolio demo does not represent employment-grade payroll, tax, biometric or legal compliance.
 
 ## What is implemented (brief checklist)
 
@@ -112,7 +123,7 @@ override with a `VITE_API_URL` env var if needed).
 - Leave types with quotas (incl. unlimited **unpaid**), balance per employee
 - **Working days only** — weekends and public holidays are skipped
 - Validation: past dates, weekend-only ranges, **overlaps** and **over-quota** → `422` with clear message
-- Apply → HR inbox → approve/reject with comment → employee is notified
+- Apply → shared HR/Admin inbox → either HR or Admin approves/rejects once with audit actor and comment → employee is notified. Employees may cancel only their own pending requests.
 - Cancel own pending request
 
 ### M6 — Payroll ✅
@@ -229,7 +240,7 @@ Configure these **backend-only** environment variables in the hosting service be
 - `DEMO_ADMIN_EMAIL=admin@example.com`, `DEMO_ADMIN_PASSWORD`: independently generated private 16–72 byte random password. Optional `DEMO_HR_PASSWORD` and `DEMO_EMPLOYEE_PASSWORD` are separate private random passwords for fictional `hr@example.com` and `employee@example.com` accounts. Never publish test passwords in a repository or frontend.
 - Leave `AI_API_KEY`, `FACE_TEMPLATE_KEY` empty and `REQUIRE_FACE=false`.
 
-Generate passwords/secrets privately, for example with Python's `secrets.token_urlsafe(32)`, using the host's secret manager. On first request the backend initializes the dedicated fictional demo database and indexes idempotently. First-run public setup is blocked; existing credentials are never reset by cold starts. Admin creates additional fictional HR and employee accounts (Demo names, DEMO- codes, example.com emails). First employee login requires simulated enrollment of sample identity A or B. Admin configures a fictional schematic office pin and radius, and the employee tests simulated face match and inside/outside/boundary location cases. The demo stores only a sample identifier and simulated attendance, never real photos, embeddings or visitor coordinates. Existing demo passwords/data are not reset; a previously unenrolled demo user completes the simulation on next login. The rule-based demo assistant reads permitted fictional figures and doesn't transmit prompts externally. Hosted readiness: `GET /api/health` should return `{"ok":true,"publicDemo":true}` only after the DB is ready.
+Generate passwords/secrets privately, for example with Python's `secrets.token_urlsafe(32)`, using the host's secret manager. On first request the backend initializes the dedicated fictional demo database and indexes idempotently. First-run public setup is blocked; existing credentials are never reset by cold starts. Admin creates additional fictional HR and employee accounts (Demo names, DEMO- codes, example.com emails). First employee login requires simulated enrollment of sample identity A or B. Admin configures a fictional office pin and radius on the interactive OpenStreetMap map (select a public landmark; no device GPS), and the employee tests simulated face match and inside/outside/boundary location cases. The demo stores only a sample identifier and simulated attendance, never real photos, embeddings or visitor coordinates. Existing demo passwords/data are not reset; a previously unenrolled demo user completes the simulation on next login. The rule-based demo assistant reads permitted fictional figures and doesn't transmit prompts externally. Hosted readiness: `GET /api/health` should return `{"ok":true,"publicDemo":true}` only after the DB is ready.
 
 **Network access:** Vercel Hobby functions use dynamic egress; there is no published fixed allowlist. See [Vercel Static IPs](https://vercel.com/docs/networking/static-ips) and [Atlas IP access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/). Do not open an existing or real HR database to the internet. A truly network-restricted deployment requires a host with authorized, stable outbound addresses (not the Hobby static-IP feature). Confirm the networking approach before provisioning an Atlas cluster; no broad allowlist is configured by this repo. Vercel Hobby limits and personal/noncommercial requirements apply.
 

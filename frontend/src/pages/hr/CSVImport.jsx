@@ -1,7 +1,10 @@
 import { useState } from "react";
 import api, { demoMode } from "../../api";
+import { useAuth } from "../../context/useAuth";
 
 export default function CSVImport() {
+  const {user}=useAuth();
+  const canImport=user?.role==="admin";
   const [file, setFile] = useState(null);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -23,20 +26,20 @@ export default function CSVImport() {
 
   return (
     <div>
-      <h2>CSV Import / Export</h2>
-      {demoMode && <p className="demo-notice">CSV upload is disabled to prevent accidental employee-data collection. You can export existing fictional records.</p>}
-      <p>CSV columns: <code>full_name, email, code, department, designation, join_date, basic_salary</code></p>
+      <h2>{canImport ? "CSV Account Import" : "Employee Export"}</h2>
+      {demoMode && <p className="demo-notice">{canImport ? "CSV upload is disabled in the fictional public demo. Create sample accounts individually." : "Export contains fictional records only."}</p>}
+      {canImport && <p>Account CSV columns: <code>full_name, email, code, department, designation, join_date</code>. HR sets salary and private profile information.</p>}
 
-      {!demoMode && <input type="file" accept=".csv" onChange={(e) => setFile(e.target.files[0])} style={{ marginBottom: 16 }} />}
+      {canImport && !demoMode && <input type="file" accept=".csv" onChange={(e) => setFile(e.target.files[0])} style={{ marginBottom: 16 }} />}
 
       <div style={{ display: "flex", gap: 10 }}>
-        {!demoMode && <><button onClick={() => upload(true)} disabled={busy || !file} style={btn("#2563eb")}>
+        {canImport && !demoMode && <><button onClick={() => upload(true)} disabled={busy || !file} style={btn("#2563eb")}>
           {busy ? "Checking…" : "Dry Run"}
         </button>
         <button onClick={() => upload(false)} disabled={busy || !file || !result?.dry_run} style={btn("#16a34a")}>
           Import
         </button></>}
-        <a href={`${api.defaults.baseURL.replace(/\/$/, "")}/api/employees/export`}
+        {!canImport && <a href={`${api.defaults.baseURL.replace(/\/$/, "")}/api/employees/export`}
            onClick={(e) => {
              e.preventDefault();
              const token = localStorage.getItem("token");
@@ -51,7 +54,7 @@ export default function CSVImport() {
            }}
            style={{ ...btn("#e2e8f0"), color: "#000", textDecoration: "none", display: "inline-block" }}>
           ⬇ Export CSV
-        </a>
+        </a>}
       </div>
 
       {err && <p style={{ color: "crimson" }}>{err}</p>}
