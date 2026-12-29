@@ -66,18 +66,33 @@ async def main():
             assert r.status_code == 403, (path, r.status_code)
         assert not await db.face_templates.find_one({})
         assert (await c.get("/api/attendance/policy", headers=employee)).json()["publicDemo"]
-        r = await c.post("/api/attendance/demo-check-in", headers=employee)
+        sample = {"position":"inside","avatar":"sample-a"}
+        assert (await c.post("/api/attendance/demo-check-in", json=sample, headers=employee)).status_code == 403
+        assert (await c.get("/api/auth/me",headers=employee)).json()["must_enroll_face"]
+        assert (await c.get("/api/employees",headers=employee)).status_code == 403
+        assert (await c.post("/api/attendance/demo-enroll",json={"consent":True,"avatar":"sample-a"},headers=hr)).status_code == 403
+        assert (await c.post("/api/attendance/demo-enroll",json={"consent":False,"avatar":"sample-a"},headers=employee)).status_code == 422
+        assert (await c.post("/api/attendance/demo-enroll",json={"consent":True,"avatar":"sample-a","photo":"not allowed"},headers=employee)).status_code == 422
+        assert (await c.post("/api/attendance/demo-enroll",json={"consent":True,"avatar":"sample-a"},headers=employee)).status_code == 200
+        assert (await c.post("/api/attendance/demo-enroll",json={"consent":True,"avatar":"sample-b"},headers=employee)).status_code == 409
+        for rejected, status in [({"avatar":"sample-b"},403),({"position":"outside"},403),({"position":"boundary"},400),({"lat":0},422)]:
+            r = await c.post("/api/attendance/demo-check-in",json={**sample,**rejected},headers=employee)
+            assert r.status_code == status, r.text
+        assert not await db.attendance.find_one({})
+        r = await c.post("/api/attendance/demo-check-in",json=sample,headers=employee)
         assert r.status_code == 200 and r.json()["simulated"], r.text
-        assert (await c.post("/api/attendance/demo-check-in", headers=employee)).status_code == 409
+        assert (await c.post("/api/attendance/demo-check-in",json=sample,headers=employee)).status_code == 409
+        assert not await db.face_templates.find_one({})
         row = await db.attendance.find_one({})
         assert row["source"] == "demo-simulated" and not {"accuracyM","distanceM","face_similarity","face_verified"} & set(row)
         print("PASS: no camera/GPS/CSV ingestion, synthetic check-in only")
         me = (await c.get("/api/auth/me", headers=employee)).json()
         create = {"full_name": "Demo QA", "email":"qa@example.com", "code":"DEMO-002","join_date":"2026-01-01","basic_salary":50000}
         for invalid_fields in ({"email":"someone@real-domain.com"},{"phone":"99999999999"}, {"address":"not allowed"}, {"gender":"not allowed"}, {"full_name":"Not a demo"}):
-            r = await c.post("/api/employees", json={**create,**invalid_fields}, headers=hr)
+            r = await c.post("/api/employees", json={**create,**invalid_fields}, headers=admin)
             assert r.status_code == 422, r.text
-        r = await c.post("/api/employees", json=create, headers=hr)
+        assert (await c.post("/api/employees",json=create,headers=hr)).status_code == 403
+        r = await c.post("/api/employees", json=create, headers=admin)
         assert r.status_code == 200, r.text
         other_id = r.json()["employee_id"]
         assert (await c.get("/api/employees/"+other_id, headers=employee)).status_code == 403
@@ -85,7 +100,11 @@ async def main():
         assert (await c.post("/api/admin/users",headers=admin,json={"email":"someone@real-domain.com","role":"hr","password":secrets.token_urlsafe(24)})).status_code == 422
         settings = (await c.get("/api/admin/settings", headers=admin)).json()
         assert (await c.put("/api/admin/settings",json={**settings,"office_lat":1.0},headers=admin)).status_code == 422
-        print("PASS: synthetic names/codes/email, no contacts/location, employee scope")
+        assert (await c.put("/api/admin/settings",json={**settings,"office_lat":0.001,"radius_m":300},headers=hr)).status_code == 403
+        changed = await c.put("/api/admin/settings",json={**settings,"office_lat":0.001,"radius_m":300},headers=admin)
+        assert changed.status_code == 200, changed.text
+        assert (await c.get("/api/attendance/policy",headers=employee)).json()["radius"] == 300
+        print("PASS: admin-only provisioning and fictional geofence, no contacts/location, employee scope")
         run_id = ObjectId()
         await db.payroll_runs.insert_one({"_id":run_id,"month":"2026-01","status":"draft"})
         await db.payslips.insert_one({"employee_id":me["id"],"month":"2026-01","run_id":str(run_id),"net":1234})
@@ -105,7 +124,15 @@ async def main():
         assert changed.status_code == 200 and changed.json()["token"], changed.text
         assert (await c.get("/api/auth/me", headers=ht)).status_code == 401
         assert (await c.get("/api/auth/me",headers={"Authorization":"Bearer "+changed.json()["token"]})).status_code == 200
-        print("PASS: reset and password change revoke superseded sessions")
+        hr = {"Authorization":"Bearer "+changed.json()["token"]}
+        profile = "/api/attendance/faces/" + me["id"]
+        assert (await c.get(profile,headers=hr)).json() == {"enrolled":True,"simulated":True}
+        assert (await c.delete(profile,headers=hr)).status_code == 403
+        assert (await c.delete(profile,headers=admin)).status_code == 200
+        assert (await c.get("/api/auth/me",headers=employee)).status_code == 401
+        employee = await login("employee")
+        assert (await c.get("/api/auth/me",headers=employee)).json()["must_enroll_face"]
+        print("PASS: admin-only enrollment reset, JWT revocation, and forced reenrollment")
         before = await db.users.find_one({"role":"admin"})
         await seed_demo(db)
         after = await db.users.find_one({"role":"admin"})

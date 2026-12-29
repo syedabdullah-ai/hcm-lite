@@ -9,7 +9,9 @@ from datetime import datetime, date, timedelta
 from pydantic import BaseModel
 from bson import ObjectId
 from app.database import db
-from app.deps import current_user, role_required
+from app.deps import current_user, role_required, onboarding_user, enrollment_complete
+from typing import Literal
+from pydantic import ConfigDict
 from app.geofence import haversine_m
 from app.rules import get_settings, is_weekend, holiday_dates
 from app.audit import log_audit
@@ -67,19 +69,20 @@ async def photo_bytes(image):
 
 
 async def enrolled(employee_id):
-    if settings.PUBLIC_DEMO:
-        return False
-    return bool(await db.face_templates.find_one({"_id": employee_id}, {"_id": 1}))
+    return await enrollment_complete(employee_id)
 
 
 @router.get("/faces/{employee_id}")
 async def face_status(employee_id: str, user=Depends(role_required("hr", "admin"))):
-    return {"enrolled": await enrolled(employee_id), "disabled": settings.PUBLIC_DEMO}
+    return {"enrolled": await enrolled(employee_id), "simulated": settings.PUBLIC_DEMO}
 
 
-@router.post("/faces/{employee_id}")
-async def register_face(employee_id: str, images: list[UploadFile] = File(...),
-                        consent: bool = Form(False), user=Depends(role_required("hr", "admin"))):
+@router.post("/enroll-face")
+async def register_face(images: list[UploadFile] = File(...),
+                        consent: bool = Form(False), user=Depends(onboarding_user)):
+    if user["role"] != "employee":
+        raise HTTPException(403, "Only employees enroll their own face")
+    employee_id = user["employee_id"]
     if settings.PUBLIC_DEMO:
         raise HTTPException(403, "Face enrollment disabled in public demo")
     try:
@@ -90,6 +93,8 @@ async def register_face(employee_id: str, images: list[UploadFile] = File(...),
         raise HTTPException(422, "Confirm consent and capture three photos.")
     if not _oid(employee_id) or not await db.employees.find_one({"_id": _oid(employee_id)}):
         raise HTTPException(404, "Employee not found")
+    if await enrolled(employee_id):
+        raise HTTPException(409, "Already enrolled. Ask Admin to reset enrollment.")
     photos = [await photo_bytes(image) for image in images]
     if len(set(photos)) != 3:
         raise HTTPException(422, "Capture three different photos.")
@@ -104,42 +109,75 @@ async def register_face(employee_id: str, images: list[UploadFile] = File(...),
 
 
 @router.delete("/faces/{employee_id}")
-async def remove_face(employee_id: str, user=Depends(role_required("hr", "admin"))):
-    if settings.PUBLIC_DEMO:
-        raise HTTPException(403, "Face enrollment disabled in public demo")
-    await db.face_templates.delete_one({"_id": employee_id})
+async def remove_face(employee_id: str, user=Depends(role_required("admin"))):
+    if not _oid(employee_id) or not await db.employees.find_one({"_id": _oid(employee_id)}):
+        raise HTTPException(404, "Employee not found")
+    coll = db.demo_enrollments if settings.PUBLIC_DEMO else db.face_templates
+    await coll.delete_one({"_id": employee_id})
+    # Force fresh login after reset and prevent stale clients bypassing onboarding.
+    await db.users.update_one({"employee_id": employee_id}, {"$inc": {"token_version": 1}})
     await log_audit(user, "face_removed", "employee", employee_id)
     return {"enrolled": False}
 
 
 @router.get("/policy")
-async def policy(user=Depends(role_required("employee"))):
+async def policy(user=Depends(onboarding_user)):
+    if user["role"] != "employee":
+        raise HTTPException(403, "Employees only")
     active = await enrolled(user["employee_id"])
-    return {"requireFace": not settings.PUBLIC_DEMO and (settings.REQUIRE_FACE or active), "enrolled": active, "publicDemo": settings.PUBLIC_DEMO,
-            "radius": (await get_settings())["radius_m"]}
+    s = await get_settings()
+    return {"requireFace": True, "enrolled": active, "publicDemo": settings.PUBLIC_DEMO,
+            "radius": s["radius_m"],
+            **({"officeLat": s["office_lat"], "officeLng": s["office_lng"]} if settings.PUBLIC_DEMO else {})}
+
+
+class DemoEnrollment(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    consent: Literal[True]
+    avatar: Literal["sample-a", "sample-b"]
+
+
+@router.post("/demo-enroll")
+async def demo_enroll(body: DemoEnrollment, user=Depends(onboarding_user)):
+    if not settings.PUBLIC_DEMO:
+        raise HTTPException(404, "Simulated enrollment is not available here")
+    if user["role"] != "employee":
+        raise HTTPException(403, "Only employees enroll themselves")
+    try:
+        await db.demo_enrollments.insert_one({"_id": user["employee_id"], "avatar": body.avatar,
+                                             "created_at": datetime.utcnow(), "simulated": True})
+    except DuplicateKeyError:
+        raise HTTPException(409, "Already enrolled. Ask Admin to reset enrollment.")
+    await log_audit(user, "demo_enrolled", "employee", user["employee_id"], after={"simulated": True})
+    return {"enrolled": True, "simulated": True}
 
 
 @router.post("/check-in")
-async def check_in(pos: Position, user=Depends(current_user)):
-    if settings.PUBLIC_DEMO:
-        raise HTTPException(403, "Real location disabled in public demo")
-    if user["role"] != "employee" or settings.REQUIRE_FACE or await enrolled(user["employee_id"]):
-        raise HTTPException(403, "Employee camera check-in required")
-    s = await get_settings()
-    distance = check_zone(pos, s)
-    now = datetime.now()
-    doc = {"employee_id": user["employee_id"], "date": now.date().isoformat(),
-           "check_in": now, "check_out": None, "source": "gps",
-           "distanceM": distance, "accuracyM": pos.accuracyM, "status": _status_for(now, s)}
-    r = await record(doc)
-    return {"ok": True, "status": doc["status"], "time": now.isoformat(),
-            "id": str(r.inserted_id)}
+async def check_in(pos: Position, user=Depends(onboarding_user)):
+    raise HTTPException(403, "Both camera face verification and office location are mandatory")
+
+
+class DemoCheckIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    avatar: Literal["sample-a", "sample-b"]
+    position: Literal["inside", "outside", "boundary"]
+
 
 @router.post("/demo-check-in")
-async def demo_check_in(user=Depends(role_required("employee"))):
+async def demo_check_in(body: DemoCheckIn, user=Depends(role_required("employee"))):
     if not settings.PUBLIC_DEMO:
         raise HTTPException(404, "Demo check-in is not available here")
     s = await get_settings()
+    enrollment = await db.demo_enrollments.find_one({"_id": user["employee_id"]})
+    if not enrollment or enrollment["avatar"] != body.avatar:
+        raise HTTPException(403, "Simulated face does not match the enrolled sample")
+    # Deterministic fictional sample positions relative to the admin-configured radius.
+    radius = s["radius_m"]
+    accuracy = min(200, radius * 0.1)
+    distance = {"inside": radius * 0.25, "outside": radius * 1.2, "boundary": radius - accuracy/2}[body.position]
+    sample = Position(lat=s["office_lat"] + distance / 6371000 * 180 / 3.141592653589793,
+                      lng=s["office_lng"], accuracyM=accuracy)
+    check_zone(sample, s)
     now = datetime.now()
     doc = {"employee_id": user["employee_id"], "date": now.date().isoformat(),
            "check_in": now, "check_out": None, "source": "demo-simulated",
@@ -205,6 +243,9 @@ async def check_in_camera(
         await log_audit(user, "face_mismatch", "attendance", employee_id)
         raise HTTPException(403, "Face does not match. Please retry or contact HR.")
 
+    # An Admin reset during verification must invalidate this in-flight result.
+    if not await db.face_templates.find_one({"_id": employee_id, "token": template["token"]}, {"_id": 1}):
+        raise HTTPException(403, "Enrollment was reset. Enroll again.")
     now = datetime.now()
     await record({
         "employee_id": user["employee_id"],

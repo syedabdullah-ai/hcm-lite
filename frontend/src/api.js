@@ -31,6 +31,9 @@ api.interceptors.response.use(
       localStorage.removeItem("must_change_password");
       if (window.location.pathname !== "/login") window.location.href = "/login";
     }
+    if (error.response?.status === 403 && data?.detail === "Complete face enrollment first" && window.location.pathname !== "/employee/enroll") {
+      window.location.href = "/employee/enroll";
+    }
     return Promise.reject(error);
   }
 );

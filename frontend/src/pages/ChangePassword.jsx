@@ -25,7 +25,7 @@ export default function ChangePassword() {
     try {
       const { data } = await api.post("/api/auth/change-password", form);
       login(data);
-      nav("/dashboard", { replace: true });
+      nav(data.must_enroll_face ? "/employee/enroll" : "/dashboard", { replace: true });
     } catch (e) {
       setErr(e.response?.data?.detail || "Failed to change password");
     } finally { setBusy(false); }

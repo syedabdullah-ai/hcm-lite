@@ -21,11 +21,23 @@ async def authenticated_user(authorization: str = Header(None)):
         raise HTTPException(403, "Account inactive")
     return user
 
-async def current_user(user=Depends(authenticated_user)):
+async def onboarding_user(user=Depends(authenticated_user)):
     if user.get("must_change_password"):
         raise HTTPException(403, "Change your temporary password first")
     if user.get("role") == "employee" and not user.get("employee_id"):
         raise HTTPException(403, "Employee profile missing. Contact HR.")
+    return user
+
+
+async def enrollment_complete(employee_id):
+    from app.config import settings
+    coll = db.demo_enrollments if settings.PUBLIC_DEMO else db.face_templates
+    return bool(await coll.find_one({"_id": employee_id}, {"_id": 1}))
+
+
+async def current_user(user=Depends(onboarding_user)):
+    if user["role"] == "employee" and not await enrollment_complete(user["employee_id"]):
+        raise HTTPException(403, "Complete face enrollment first")
     return user
 
 

@@ -14,6 +14,8 @@ import os, textwrap
 from pathlib import Path
 
 offline = "--offline" in sys.argv
+if not offline:
+    raise SystemExit("Run offline against a clean mocked database; use --faces with consented local test images for model inference.")
 options = {}
 if offline:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
@@ -22,6 +24,22 @@ if offline:
     import app.database as database
     database.db = AsyncMongoMockClient().test
     from app.main import app
+    if "--faces" not in sys.argv:
+        import types
+        from fastapi import HTTPException
+        fixture_face = types.ModuleType("app.face")
+        fixture_face.VERSION = "synthetic-test-engine"
+        def fake_enroll(employee_id, photos):
+            if not all(p.startswith(b"matching") for p in photos):
+                raise HTTPException(422, "Synthetic mismatch")
+            return "fictional-" + employee_id
+        def fake_verify(employee_id, token, photo):
+            assert token == "fictional-" + employee_id
+            if photo == b"two-faces":
+                raise HTTPException(422, "Synthetic invalid photo")
+            return 0.9 if photo == b"matching-check" else 0.1
+        fixture_face.enroll, fixture_face.verify = fake_enroll, fake_verify
+        sys.modules["app.face"] = fixture_face
     # Keep the October payroll and November leave fixtures reproducible.
     from datetime import date, datetime
     class FixtureDate(date):
@@ -117,7 +135,7 @@ async def main():
             r = await c.post("/api/employees", json={"full_name": nm, "email": f"emp{i}@t.com",
                 "code": f"EMP{i+1}", "department_id": DEPS["IT"], "designation_id": DES["Developer"],
                 "join_date": "2026-10-01", "basic_salary": sal, "gender": "Male" if i == 0 else "Female"},
-                headers=HT)
+                headers=AT)
             if i == 0: initial_password = r.json()["temp_password"]
             ok(f"register {nm}", r.status_code == 200 and r.json().get("temp_password"), r.text)
             emps.append(r.json())
@@ -128,19 +146,19 @@ async def main():
         r = await c.post("/api/employees", json={"full_name": "X", "email": "emp0@t.com",
             "code": "EMP1", "department_id": DEPS["IT"], "designation_id": DES["Developer"],
             "join_date": "2026-10-01", "basic_salary": 1}, headers=HT)
-        ok("duplicate rejected", r.status_code == 400)
+        ok("HR cannot create employee account", r.status_code == 403)
 
         # CSV dry-run (one good + one bad row)
         csv = ("full_name,email,code,department,designation,join_date,basic_salary\n"
                "Hassan Ali,hassan@t.com,EMP9,IT,Developer,2026-10-01,90000\n"
                "Bad Row,bad-email,EMP10,IT,Developer,2026-13-45,-5\n")
         r = await c.post("/api/employees/import?dry_run=true",
-                         files={"file": ("t.csv", io.BytesIO(csv.encode()), "text/csv")}, headers=HT)
+                         files={"file": ("t.csv", io.BytesIO(csv.encode()), "text/csv")}, headers=AT)
         j = r.json()
         ok("csv dry-run", r.status_code == 200 and j["valid"] == 1 and len(j["errors"]) == 1, r.text)
         ok("csv errors detailed", "email" in j["errors"][0]["errors"][0] or "join_date" in j["errors"][0]["errors"][0], str(j))
         r = await c.post("/api/employees/import?dry_run=false",
-                         files={"file": ("t.csv", io.BytesIO(csv.encode()), "text/csv")}, headers=HT)
+                         files={"file": ("t.csv", io.BytesIO(csv.encode()), "text/csv")}, headers=AT)
         ok("csv import created 1", r.json()["created"] == 1, r.text)
         r = await c.get("/api/employees/export", headers=HT)
         ok("csv export", r.status_code == 200 and "Hassan" in r.text)
@@ -155,6 +173,41 @@ async def main():
         r = await c.post("/api/auth/login", json={"email": "emp0@t.com", "password": "newpass1"})
         j = r.json(); ET = {"Authorization": f"Bearer {j['token']}"}
         ok("relogin without flag", j["must_change_password"] is False)
+
+        # Employee enrollment mandatory; exercise synthetic test engine by default.
+        ok("first login requires enrollment", j["must_enroll_face"] is True)
+        r = await c.get("/api/employees", headers=ET)
+        ok("unenrolled employee blocked", r.status_code == 403)
+        position = dict(lat=24.8607, lng=67.0011, accuracyM=10)
+        url = "/api/attendance/enroll-face"
+        reset_url = "/api/attendance/faces/" + emps[0]["employee_id"]
+        if "--faces" in sys.argv:
+            from cryptography.fernet import Fernet
+            from app.config import settings
+            settings.FACE_TEMPLATE_KEY = Fernet.generate_key().decode()
+            root = Path(__file__).resolve().parents[1] / ".deps/faces"
+            def sample(n):
+                return (n, (root / n).read_bytes(), "image/jpeg")
+            files = [("images", sample(n)) for n in ("enroll-1.jpg", "enroll-2.jpg", "enroll-3.jpg")]
+            mismatch = files[:2] + [("images", sample("other.jpg"))]
+            matching, other, two = sample("verify.jpg"), sample("other.jpg"), sample("two-faces.jpg")
+        else:
+            def sample(n):
+                return (n+".jpg", n.encode(), "image/jpeg")
+            files = [("images", sample(n)) for n in ("matching-1","matching-2","matching-3")]
+            mismatch = files[:2]+[("images", sample("other"))]
+            matching, other, two = sample("matching-check"), sample("other"), sample("two-faces")
+        for actor, consent, samples, wanted in [
+            (AT, True, files, 403), (HT, True, files, 403),
+            (ET, False, files, 422), (ET, True, mismatch, 422),
+            (ET, True, files, 200), (ET, True, files, 409),
+        ]:
+            r = await c.post(url, headers=actor, files=samples, data={"consent": str(consent)})
+            ok(f"mandatory self enrollment {wanted}", r.status_code == wanted, r.text)
+        r = await c.get(reset_url, headers=HT)
+        ok("HR enrollment status only", r.status_code == 200 and r.json()["enrolled"])
+        r = await c.delete(reset_url, headers=HT)
+        ok("HR cannot reset enrollment", r.status_code == 403)
 
         # employee scope
         r = await c.get("/api/employees", headers=ET)
@@ -171,65 +224,22 @@ async def main():
         r = await c.post("/api/payroll/run", json={"month": "2026-10"}, headers=ET)
         ok("employee blocked from payroll", r.status_code == 403)
 
-        # ---------- M4 attendance ----------
+        # ---------- M4 mandatory camera + geofence ----------
         r = await c.get("/api/attendance/today", headers=ET); ok("today null initially", r.json() is None, r.text)
-        position = dict(lat=24.8607, lng=67.0011, accuracyM=10)
-        for reading, status in [({},422), ({"lat":91},422), ({"lat":25},403), ({"accuracyM":180},400), ({"accuracyM":0},422)]:
-            r = await c.post("/api/attendance/check-in", headers=ET, json={**position, **reading} if reading else {})
-            ok(f"GPS rejection {reading}", r.status_code == status, r.text)
-        if offline:
-            from app.config import settings
-            settings.REQUIRE_FACE = True
-            r = await c.post("/api/attendance/check-in", headers=ET, json=position)
-            ok("camera policy enforced", r.status_code == 403)
-            r = await c.post("/api/attendance/check-in-camera", headers=ET,
-                             data=position, files={"image": ("test.jpg", b"test", "image/jpeg")})
-            ok("unenrolled face blocked", r.status_code == 403)
-            settings.REQUIRE_FACE = False
-            if "--faces" in sys.argv:
-                from cryptography.fernet import Fernet
-                settings.FACE_TEMPLATE_KEY = Fernet.generate_key().decode()
-                root = Path(__file__).resolve().parents[1] / ".deps/faces"
-                url = "/api/attendance/faces/" + emps[0]["employee_id"]
-
-                def photo(name):
-                    return (name, (root / name).read_bytes(), "image/jpeg")
-
-                files = [("images", photo(n)) for n in ("obama.jpg", "obama-480p.jpg", "obama-720p.jpg")]
-                for actor, consent, samples, status in [
-                    (ET, True, files, 403), (HT, False, files, 422),
-                    (HT, True, files[:2] + [("images", photo("biden.jpg"))], 422),
-                    (HT, True, files, 200), (HT, True, files, 409),
-                ]:
-                    r = await c.post(url, headers=actor, files=samples, data={"consent": str(consent)})
-                    ok(f"enrollment status {status}", r.status_code == status, r.text)
-                r = await c.get("/api/attendance/policy", headers=ET)
-                ok("camera required after enrollment", r.json()["requireFace"])
-                r = await c.post("/api/attendance/check-in", headers=ET, json=position)
-                ok("no GPS fallback", r.status_code == 403)
-                for name, gps, status in [
-                    ("obama2.jpg", {**position, "lat": 25}, 403),
-                    ("two_people.jpg", position, 422), ("biden.jpg", position, 403),
-                    ("obama2.jpg", position, 200),
-                ]:
-                    r = await c.post("/api/attendance/check-in-camera", headers=ET,
-                                     data=gps, files={"image": photo(name)})
-                    ok(f"camera {name} {status}", r.status_code == status, r.text)
-                r = await c.delete(url, headers=ET)
-                ok("employee cannot remove face", r.status_code == 403)
-                r = await c.delete(url, headers=HT)
-                ok("HR removes template", r.status_code == 200 and not await database.db.face_templates.find_one({}))
-                await database.db.attendance.delete_one({"employee_id": emps[0]["employee_id"], "source": "camera"})
         r = await c.post("/api/attendance/check-in", headers=ET, json=position)
-        ok("check-in", r.status_code == 200 and r.json()["status"] in ("present", "late"), r.text)
-        r = await c.post("/api/attendance/check-in", headers=ET, json=position)
-        ok("second check-in 409", r.status_code == 409, r.text)
+        ok("no GPS-only fallback", r.status_code == 403, r.text)
+        for photo, gps, wanted in [
+            (matching, {**position,"lat":25}, 403),
+            (matching, {**position,"accuracyM":180}, 400),
+            (matching, {**position,"accuracyM":0}, 400),
+            (two, position, 422), (other, position, 403), (matching, position, 200),
+        ]:
+            r = await c.post("/api/attendance/check-in-camera", headers=ET, data=gps, files={"image":photo})
+            ok(f"camera + zone gate {wanted}", r.status_code == wanted, r.text)
         r = await c.get("/api/attendance/today", headers=ET)
         ok("today has check_in", r.json()["check_in"] is not None)
-        r = await c.post("/api/attendance/check-in-camera", headers=ET,
-                         files={"image": ("x.jpg", b"fake", "image/jpeg")},
-                         data={"lat": "24.8607", "lng": "67.0011", "accuracyM": "10"})
-        ok("camera 409 when already in", r.status_code == 409, r.text)
+        r = await c.post("/api/attendance/check-in-camera", headers=ET, data=position, files={"image":matching})
+        ok("duplicate camera check-in rejected", r.status_code == 409)
         # correction flow
         r = await c.post("/api/attendance/corrections", json={"date": "2026-10-26",
             "check_in": "08:45", "check_out": "17:30", "reason": "Forgot to check in"}, headers=ET)
@@ -365,6 +375,10 @@ async def main():
             ok("ai logs recorded", len(r.json()) >= 4, r.text[:200])
 
         # ---------- RBAC extras ----------
+        r = await c.delete(reset_url, headers=AT)
+        ok("Admin resets enrollment", r.status_code == 200)
+        r = await c.get("/api/auth/me", headers=ET)
+        ok("employee old token revoked after reset", r.status_code == 401)
         r = await c.post("/api/admin/users", json={"email": "x@y.com", "role": "hr", "password": "pass123"}, headers=HT)
         ok("HR cannot create users", r.status_code == 403)
         r = await c.post("/api/admin/departments", json={"name": "Nope"}, headers=HT)

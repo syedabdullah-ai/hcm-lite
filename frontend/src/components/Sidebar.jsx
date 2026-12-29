@@ -10,6 +10,9 @@ const menus = {
     { to: "/admin/leave-types", label: "Leave Types" },
     { to: "/admin/holidays", label: "Holidays" },
     { to: "/admin/users", label: "Users & Logins" },
+    { to: "/hr/employees", label: "Employees" },
+    { to: "/hr/employees/register", label: "Register Employee" },
+    { to: "/hr/csv", label: "CSV Import / Export" },
     { to: "/hr/leave", label: "Leave Approvals" },
     { to: "/hr/attendance", label: "Attendance Board" },
     { to: "/admin/payroll", label: "Finalize Payroll" },
@@ -19,8 +22,6 @@ const menus = {
   hr: [
     { to: "/hr/dashboard", label: "Dashboard" },
     { to: "/hr/employees", label: "Employees" },
-    { to: "/hr/employees/register", label: "Register Employee" },
-    { to: "/hr/csv", label: "CSV Import / Export" },
     { to: "/hr/attendance", label: "Attendance Board" },
     { to: "/hr/leave", label: "Leave Approvals" },
     { to: "/hr/salary", label: "Salary Structures" },

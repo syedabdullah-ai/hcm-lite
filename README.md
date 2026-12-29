@@ -71,7 +71,7 @@ override with a `VITE_API_URL` env var if needed).
 1. On a **fresh database**, opening the app redirects you to **First Run Setup**.
 2. Enter company name, **admin email + password**, and the office location
    (📍 "Use my current location" fills GPS automatically).
-3. Log in as the admin → create HR logins, departments, designations and holidays. Register employees from HR to create linked logins.
+3. Log in as the admin → create HR logins, departments, designations and holidays. Register employees from the Admin menu to create linked logins. HR cannot create employee logins.
 
 ### Demo accounts created by the flow
 
@@ -79,7 +79,7 @@ override with a `VITE_API_URL` env var if needed).
 |----------|-------------------|-------------|
 | Admin    | First-run setup | your own password |
 | HR       | Admin → Users & Logins | temp password → forced change |
-| Employee | HR → Register Employee | `unique temporary password` → forced change |
+| Employee | Admin → Register Employee | unique temporary password → forced change → mandatory self-enrollment |
 
 ---
 
@@ -146,9 +146,9 @@ override with a `VITE_API_URL` env var if needed).
 ### Attendance and deployment
 
 - Set the office centre in First Run or Admin > Company Settings by tapping the map or choosing Use my location. Set a radius of 10 to 10,000 metres and save. Tiles come from OpenStreetMap. Review its tile usage policy before public rollout.
-- Both employee check-in screens require a browser position. The server requires positive accuracy up to 200 m and distance plus accuracy within the radius. Browser GPS can be spoofed. Check-out remains independent of GPS. HR-approved corrections are audited.
-- HR > Employees > select the employee name. Check their identity and consent in person. Capture three clear views. Photos are processed in memory. The separate face_templates collection stores an encrypted averaged embedding. Restrict access and set retention rules for backups. HR can remove the template from the same screen.
-- Enrolled users must pass face verification and the zone check. Unenrolled accounts use GPS only unless REQUIRE_FACE=true. In strict mode HR must enroll staff before their first check-in. Removal restores GPS-only access in non-strict mode. Audit enrollment and removal events.
+- Employee check-in requires both an enrolled matching face and a browser position. The server requires positive accuracy up to 200 m and distance plus accuracy within the radius. Browser GPS can be spoofed. Check-out remains independent of GPS. HR-approved corrections are distinct audited manual exceptions, not verified check-ins.
+- Admin creates the linked employee account and communicates its unique temporary password privately. Employee changes it and is forced into self-enrollment (three clear camera views with explicit consent). The account is restricted until enrollment. Photos are processed in memory; the separate face_templates collection stores an encrypted averaged embedding bound to that employee ID. HR and Admin can see status only. Admin can reset enrollment, invalidating the old session and requiring fresh enrollment. Restrict template access and set retention rules for backups.
+- No GPS-only fallback: mandatory enrollment and both checks are enforced on the backend regardless of legacy REQUIRE_FACE setting. A user who does not consent may sign out and contact the administrator. Establish an appropriate non-biometric alternative and consent/retention policy before any real employment use. Do not deploy real biometric data to the public portfolio demo.
 - Run download_models.py from the backend environment during deployment. It verifies SHA-256 hashes for [YuNet](https://huggingface.co/opencv/face_detection_yunet) (MIT) and [SFace](https://huggingface.co/opencv/face_recognition_sface) (Apache 2.0). Model files are excluded from Git. Inference runs on the backend, with no external biometric API.
 - FACE_THRESHOLD defaults to 0.45 cosine similarity. This is a starting setting, not a probability. Evaluate genuine and impostor comparisons on consented staff data in target lighting before rollout. No presentation attack detection is included. A photo or replay could pass. Do not rely on this alone for fraud prevention.
 - Use Python 3.12 and Node 24. Configure a private MongoDB database and strong JWT_SECRET. Before upgrading, resolve duplicate employee_id/date records. Startup builds a unique attendance index and will fail on duplicates.
@@ -175,9 +175,9 @@ Run from the repository root with the backend virtual environment activated.
     npm run build
     node ui-test.mjs
 
-For a real model smoke test place obama.jpg, obama-480p.jpg, obama-720p.jpg, obama2.jpg, biden.jpg and two_people.jpg from [public test examples](https://github.com/ageitgey/face_recognition/tree/master/examples) in .deps/faces at the project root. Run python tests/e2e_test.py --offline --faces. Enrollment uses three sizes of one portrait. Verification uses a different photo. These fixtures cannot establish population accuracy.
+The default offline test uses a deterministic synthetic face-engine double; it validates authorization, enrollment and mandatory verification gates, not ML accuracy. For a private real-model smoke test only, provide consented local test images enroll-1.jpg, enroll-2.jpg, enroll-3.jpg, verify.jpg (same person), other.jpg (another consenting tester), and two-faces.jpg in .deps/faces at the project root. Install requirements-local.txt, download the hash-verified models, then run python tests/e2e_test.py --offline --faces. Never commit the photos. This smoke test cannot establish population accuracy.
 
-The offline suite uses in-memory MongoDB and fixed fixture dates. It skips live AI. The UI suite needs Google Chrome and mocks APIs, location and external map requests. Verify real tiles, device permissions, indoor GPS and database startup in staging. The legacy live test writes records and uses fixed October 2026 fixtures. Never run it on production.
+The offline suite uses in-memory MongoDB and fixed fixture dates. It skips live AI. The UI suite needs Google Chrome and mocks APIs, location and external map requests. Verify real tiles, device permissions, indoor GPS and database startup in staging. The suite writes only to a mocked database. Never test against a production employee database.
 
 ## Project structure
 
@@ -214,7 +214,7 @@ tests/e2e_test.py  # API integration tests
 
 ## Free hosted portfolio demo (not a real HR installation)
 
-The hosted deployment is an account-gated fictional demonstration. It deliberately disables actual GPS, face/camera enrollment, employee CSV upload, contact/gender details, and external Groq AI. The local installation preserves the original optional physical attendance and Groq features. Never load real employee records or use the demo for attendance, salary, taxes, or employment decisions.
+The hosted deployment is an account-gated fictional demonstration. It deliberately disables actual GPS, face/camera enrollment, employee CSV upload, contact/gender details, and external Groq AI. The local/private installation supports mandatory actual face-and-location attendance and optional Groq; use separate private MongoDB and key. Never load real employee records or use the demo for attendance, salary, taxes, or employment decisions.
 
 ### Backend: Vercel FastAPI
 
@@ -229,7 +229,7 @@ Configure these **backend-only** environment variables in the hosting service be
 - `DEMO_ADMIN_EMAIL=admin@example.com`, `DEMO_ADMIN_PASSWORD`: independently generated private 16–72 byte random password. Optional `DEMO_HR_PASSWORD` and `DEMO_EMPLOYEE_PASSWORD` are separate private random passwords for fictional `hr@example.com` and `employee@example.com` accounts. Never publish test passwords in a repository or frontend.
 - Leave `AI_API_KEY`, `FACE_TEMPLATE_KEY` empty and `REQUIRE_FACE=false`.
 
-Generate passwords/secrets privately, for example with Python's `secrets.token_urlsafe(32)`, using the host's secret manager. On first request the backend initializes the dedicated fictional demo database and indexes idempotently. First-run public setup is blocked; existing credentials are never reset by cold starts. Admin creates additional fictional HR accounts and HR creates fictional employees (Demo names, DEMO- codes, example.com emails). The synthetic employee can simulate check-in without sending photos or device location. The rule-based demo assistant reads permitted fictional figures and doesn't transmit prompts externally. Hosted readiness: `GET /api/health` should return `{"ok":true,"publicDemo":true}` only after the DB is ready.
+Generate passwords/secrets privately, for example with Python's `secrets.token_urlsafe(32)`, using the host's secret manager. On first request the backend initializes the dedicated fictional demo database and indexes idempotently. First-run public setup is blocked; existing credentials are never reset by cold starts. Admin creates additional fictional HR and employee accounts (Demo names, DEMO- codes, example.com emails). First employee login requires simulated enrollment of sample identity A or B. Admin configures a fictional schematic office pin and radius, and the employee tests simulated face match and inside/outside/boundary location cases. The demo stores only a sample identifier and simulated attendance, never real photos, embeddings or visitor coordinates. Existing demo passwords/data are not reset; a previously unenrolled demo user completes the simulation on next login. The rule-based demo assistant reads permitted fictional figures and doesn't transmit prompts externally. Hosted readiness: `GET /api/health` should return `{"ok":true,"publicDemo":true}` only after the DB is ready.
 
 **Network access:** Vercel Hobby functions use dynamic egress; there is no published fixed allowlist. See [Vercel Static IPs](https://vercel.com/docs/networking/static-ips) and [Atlas IP access lists](https://www.mongodb.com/docs/atlas/security/ip-access-list/). Do not open an existing or real HR database to the internet. A truly network-restricted deployment requires a host with authorized, stable outbound addresses (not the Hobby static-IP feature). Confirm the networking approach before provisioning an Atlas cluster; no broad allowlist is configured by this repo. Vercel Hobby limits and personal/noncommercial requirements apply.
 

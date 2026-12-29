@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr
 from bson import ObjectId
 from app.database import db
 from app.security import check_pw, hash_pw, make_token
-from app.deps import current_user, authenticated_user
+from app.deps import onboarding_user, authenticated_user, enrollment_complete
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -36,6 +36,7 @@ async def login(body: LoginIn):
         "role": u["role"],
         "email": u["email"],
         "must_change_password": u.get("must_change_password", False),
+        "must_enroll_face": u["role"] == "employee" and not await enrollment_complete(u.get("employee_id")),
     }
 
 class ChangePwIn(BaseModel):
@@ -58,12 +59,14 @@ async def change_pw(body: ChangePwIn, user=Depends(authenticated_user)):
     )
     version = user.get("token_version", 0) + 1
     return {"ok": True, "token": make_token({"sub": str(user["_id"]), "role": user["role"], "ver": version}),
-            "role": user["role"], "email": user["email"], "must_change_password": False}
+            "role": user["role"], "email": user["email"], "must_change_password": False,
+            "must_enroll_face": user["role"] == "employee" and not await enrollment_complete(user.get("employee_id"))}
 
 @router.get("/me")
-async def me(user=Depends(current_user)):
+async def me(user=Depends(onboarding_user)):
     """Logged-in user info; for employees also their profile + late count this month."""
-    out = {"id": str(user["_id"]), "email": user["email"], "role": user["role"]}
+    out = {"id": str(user["_id"]), "email": user["email"], "role": user["role"],
+           "must_enroll_face": user["role"] == "employee" and not await enrollment_complete(user.get("employee_id"))}
     if user["role"] == "employee" and user.get("employee_id"):
         emp = await db.employees.find_one({"_id": ObjectId(user["employee_id"])})
         if emp:

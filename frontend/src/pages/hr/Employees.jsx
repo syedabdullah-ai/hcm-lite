@@ -2,8 +2,10 @@ import useLoad from "../../useLoad";
 import { useCallback, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "../../api";
+import { useAuth } from "../../context/useAuth";
 
 export default function Employees() {
+  const { user } = useAuth();
   const [data, setData] = useState({ items: [], total: 0 });
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
@@ -22,10 +24,10 @@ export default function Employees() {
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
         <h2>Employees ({data.total})</h2>
-        <div style={{ display: "flex", gap: 10 }}>
+        {user?.role === "admin" && <div style={{ display: "flex", gap: 10 }}>
           <Link to="/hr/employees/register" style={btnPrimary}>+ Register</Link>
           <Link to="/hr/csv" style={btnSecondary}>CSV Import</Link>
-        </div>
+        </div>}
       </div>
 
       <input placeholder="Search by name, email, code…" value={q}

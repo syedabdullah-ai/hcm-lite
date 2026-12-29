@@ -1,42 +1,29 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import api, { demoMode } from "../api";
+import { useAuth } from "../context/useAuth";
 
 export function FaceEnrollment({ employeeId }) {
   const url = "/api/attendance/faces/" + employeeId;
   const [enrolled, setEnrolled] = useState(null);
-  const [consent, setConsent] = useState(false);
   const [error, setError] = useState("");
+  const { user } = useAuth();
   useEffect(() => {
-    if (demoMode) return;
     let active = true;
     api.get(url).then(r => { if (active) setEnrolled(r.data.enrolled); })
       .catch(() => { if (active) setError("Unable to load enrollment status."); });
     return () => { active = false; };
   }, [url]);
-
   async function remove() {
-    if (!confirm("Remove this employee's face template? GPS-only check-in will be available unless face verification is mandatory.")) return;
-    try {
-      await api.delete(url);
-      setEnrolled(false);
-      setConsent(false);
-      setError("");
-    } catch { setError("Removal failed. Please retry."); }
+    if (!confirm("Reset enrollment? This employee must sign in and enroll again before using attendance.")) return;
+    try { await api.delete(url); setEnrolled(false); setError(""); }
+    catch { setError("Reset failed. Please retry."); }
   }
-
-  if (demoMode) return <p className="demo-notice">Face verification is disabled in the fictional public demo.</p>;
   return <section className="face-panel">
-    <h3>Face verification</h3>
+    <h3>{demoMode ? "Simulated face enrollment" : "Face enrollment"}</h3>
     {error && <p role="alert">{error}</p>}
-    {enrolled === true && <>
-      <p role="status">Enrolled. Check-in requires a matching face and office location.</p>
-      <button onClick={remove}>Remove face template</button>
-    </>}
-    {enrolled === false && <>
-      <p>Verify the employee in person. Three photos are processed on the company server. Only an encrypted face template is saved for attendance.</p>
-      <label><input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} /> The employee agrees to face enrollment for attendance.</label>
-      {consent && <CameraCheckin enrollUrl={url} onCheckedIn={() => setEnrolled(true)} />}
-    </>}
+    <p role="status">{enrolled === null ? "Loading…" : enrolled ? "Enrolled — matching face and office location required." : "Pending — employee enrolls themself after sign-in."}</p>
+    {enrolled && user?.role === "admin" && <button type="button" onClick={remove}>Reset enrollment</button>}
+    {demoMode && <p className="hint">No real photos or biometric templates are collected.</p>}
   </section>;
 }
 
