@@ -22,7 +22,7 @@ class EmployeeIn(BaseModel):
     department_id: str = ""
     designation_id: str = ""
     join_date: str
-    basic_salary: float = Field(gt=0)
+    basic_salary: float = Field(default=0, ge=0)
     phone: str = ""
     address: str = ""
     gender: str = ""
@@ -45,7 +45,12 @@ async def _desig_name(des_id: str) -> str:
     except Exception:
         return ""
 
-def _public(e: dict) -> dict:
+def _public(e: dict, role: str) -> dict:
+    if role == "admin":
+        return {"id": str(e["_id"]), "code": e.get("code", ""),
+                "full_name": e.get("full_name", ""), "email": e.get("email", ""),
+                "department": e.get("department", ""), "designation": e.get("designation", ""),
+                "status": e.get("status", "")}
     return {
         "id": str(e["_id"]),
         "code": e.get("code", ""),
@@ -64,6 +69,8 @@ def _public(e: dict) -> dict:
 @router.post("")
 async def create(body: EmployeeIn, user=Depends(role_required("admin"))):
     validate_demo_employee(body.model_dump())
+    if body.basic_salary or body.phone or body.address or body.gender:
+        raise HTTPException(422, "Admin provisions identity only; HR maintains salary and private profile details")
     if await db.employees.find_one({"code": body.code}):
         raise HTTPException(400, "Code already exists")
     if await db.users.find_one({"email": body.email.lower()}):
@@ -81,7 +88,7 @@ async def create(body: EmployeeIn, user=Depends(role_required("admin"))):
         "designation_id": body.designation_id,
         "designation": designation,
         "join_date": body.join_date,
-        "salary": {"basic": body.basic_salary},
+        "salary": {"basic": 0},
         "phone": body.phone,
         "address": body.address,
         "gender": body.gender,
@@ -123,10 +130,10 @@ async def list_emps(
     items = []
     cursor = db.employees.find(query).sort("full_name", 1).skip((page - 1) * limit).limit(limit)
     async for e in cursor:
-        items.append(_public(e))
+        items.append(_public(e,user["role"]))
     return {"items": items, "total": total}
 
-CSV_COLS = ["full_name", "email", "code", "department", "designation", "join_date", "basic_salary"]
+CSV_COLS = ["full_name", "email", "code", "department", "designation", "join_date"]
 EMAIL_RX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 @router.post("/import")
@@ -148,6 +155,8 @@ async def import_csv(
     reader = csv.DictReader(io.StringIO(text))
     if not reader.fieldnames:
         raise HTTPException(422, "Empty CSV")
+    if any(c not in CSV_COLS for c in reader.fieldnames):
+        raise HTTPException(422, "Provisioning CSV can contain only identity and organization columns; HR manages private details")
     missing = [c for c in CSV_COLS if c not in reader.fieldnames]
     if missing:
         raise HTTPException(422, f"Missing columns: {', '.join(missing)}")
@@ -182,14 +191,6 @@ async def import_csv(
                 date.fromisoformat(jd)
             except ValueError:
                 row_errs.append("join_date: must be YYYY-MM-DD")
-        sal = (row.get("basic_salary") or "").strip()
-        if sal:
-            try:
-                if float(sal) <= 0:
-                    row_errs.append("basic_salary: must be > 0")
-            except ValueError:
-                row_errs.append("basic_salary: must be a number")
-
         if row_errs:
             errors.append({"row": i, "errors": row_errs})
         else:
@@ -216,7 +217,7 @@ async def import_csv(
             "designation_id": desig_names.get(des.lower(), ""),
             "designation": des,
             "join_date": row["join_date"].strip(),
-            "salary": {"basic": float(row["basic_salary"])},
+            "salary": {"basic": 0},
             "phone": "", "address": "",
             "status": "active",
             "created_at": datetime.utcnow(),
@@ -238,11 +239,11 @@ async def import_csv(
     return {"dry_run": False, "valid": len(valid_rows), "errors": errors, "created": created, "credentials": credentials}
 
 @router.get("/export")
-async def export_csv(user=Depends(role_required("hr", "admin"))):
+async def export_csv(user=Depends(role_required("hr"))):
     from fastapi.responses import StreamingResponse
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(CSV_COLS + ["phone", "address", "status"])
+    w.writerow(CSV_COLS + ["basic_salary", "phone", "address", "status"])
     async for e in db.employees.find().sort("full_name", 1):
         w.writerow([e.get("full_name", ""), e.get("email", ""), e.get("code", ""),
                     e.get("department", ""), e.get("designation", ""), e.get("join_date", ""),
@@ -264,7 +265,7 @@ async def get_emp(emp_id: str, user=Depends(current_user)):
     e = await db.employees.find_one({"_id": ObjectId(emp_id)})
     if not e:
         raise HTTPException(404, "Not found")
-    return _public(e)
+    return _public(e,user["role"])
 
 @router.put("/{emp_id}")
 async def update_emp(emp_id: str, body: dict, user=Depends(current_user)):
@@ -274,22 +275,24 @@ async def update_emp(emp_id: str, body: dict, user=Depends(current_user)):
     if not e:
         raise HTTPException(404, "Not found")
 
-    # Employees may edit only their own phone & address
+    # Admin provisions accounts and resets security; HR owns operational profile data.
+    if user["role"] == "admin":
+        raise HTTPException(403, "HR maintains employee profiles")
     if user["role"] == "employee":
         if user.get("employee_id") != emp_id:
             raise HTTPException(403, "Forbidden")
         allowed = {k: v for k, v in body.items() if k in ("phone", "address")}
-    elif user["role"] in ("hr", "admin"):
+    elif user["role"] == "hr":
+        if "email" in body or "code" in body:
+            raise HTTPException(403, "Login identities are managed by Admin; contact Admin")
         allowed = {k: v for k, v in body.items() if k in (
             "full_name", "phone", "address", "department_id", "designation_id",
-            "join_date", "status", "email", "code", "gender",
+            "join_date", "status", "gender",
         )}
         if "department_id" in allowed:
-            allowed["department"] = await _dept_name(allowed.pop("department_id"))
+            allowed["department"] = await _dept_name(allowed["department_id"])
         if "designation_id" in allowed:
-            allowed["designation"] = await _desig_name(allowed.pop("designation_id"))
-        if "email" in allowed:
-            allowed["email"] = allowed["email"].lower()
+            allowed["designation"] = await _desig_name(allowed["designation_id"])
         # status change ⇄ exit date (feeds attrition)
         if allowed.get("status") == "inactive" and not e.get("exit_date"):
             allowed["exit_date"] = datetime.utcnow().date().isoformat()
@@ -298,8 +301,13 @@ async def update_emp(emp_id: str, body: dict, user=Depends(current_user)):
     else:
         raise HTTPException(403, "Forbidden")
 
-    if not allowed:
-        raise HTTPException(422, "No editable fields")
+    if not allowed or any(k not in allowed for k in body):
+        raise HTTPException(422, "Unsupported profile fields")
+    if "status" in allowed and allowed["status"] not in ("active","inactive"):
+        raise HTTPException(422,"Invalid employment status")
+    if "join_date" in allowed:
+        try: date.fromisoformat(allowed["join_date"])
+        except (ValueError,TypeError): raise HTTPException(422,"Join date must be YYYY-MM-DD")
     validate_demo_employee(allowed)
     await db.employees.update_one({"_id": ObjectId(emp_id)}, {"$set": allowed})
     return {"ok": True}

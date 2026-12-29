@@ -144,18 +144,20 @@ async def my_requests(user=Depends(current_user)):
     return out
 
 @router.delete("/{req_id}")
-async def cancel(req_id: str, user=Depends(current_user)):
+async def cancel(req_id: str, user=Depends(role_required("employee"))):
     if not _oid(req_id):
         raise HTTPException(404, "Not found")
     r = await db.leave_requests.find_one({"_id": _oid(req_id)})
     if not r:
         raise HTTPException(404, "Not found")
-    if user["role"] == "employee" and r.get("employee_id") != user.get("employee_id"):
+    if r.get("employee_id") != user.get("employee_id"):
         raise HTTPException(403, "Forbidden")
     if r["status"] != "pending":
         raise HTTPException(422, "Only pending requests can be cancelled")
-    await db.leave_requests.update_one({"_id": _oid(req_id)},
+    result = await db.leave_requests.update_one({"_id": _oid(req_id), "status": "pending"},
                                        {"$set": {"status": "cancelled", "cancelled_at": datetime.utcnow()}})
+    if not result.modified_count:
+        raise HTTPException(422, "Only pending requests can be cancelled")
     await log_audit(user, "cancel", "leave_request", req_id, before={"status": "pending"})
     return {"ok": True}
 
@@ -182,12 +184,14 @@ async def decide(req_id: str, body: DecideIn, user=Depends(role_required("hr", "
     if r["status"] != "pending":
         raise HTTPException(422, "Already decided")
 
-    await db.leave_requests.update_one({"_id": _oid(req_id)}, {"$set": {
+    result = await db.leave_requests.update_one({"_id": _oid(req_id), "status": "pending"}, {"$set": {
         "status": body.decision,
         "comment": body.comment,
         "decided_by": str(user["_id"]),
         "decided_at": datetime.utcnow(),
     }})
+    if not result.modified_count:
+        raise HTTPException(422, "Already decided")
     await log_audit(user, body.decision, "leave_request", req_id,
                     before={"status": "pending"}, after={"status": body.decision, "comment": body.comment})
 

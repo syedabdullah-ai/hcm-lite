@@ -35,7 +35,7 @@ export default function CheckIn({ onDone }) {
 
   if (demoMode || policy?.publicDemo) return <section className="demo-attendance">
     <p className="demo-notice">Simulated face and location checks — no real camera or GPS.</p>
-    <DemoZone radius={policy?.radius || 150} lat={policy?.officeLat || 0} lng={policy?.officeLng || 0} position={position} />
+    <DemoZone radius={policy?.radius || 150} position={position} />
     <label>Fictional location <select value={position} onChange={e => setPosition(e.target.value)}>
       <option value="inside">Inside office radius</option><option value="outside">Outside office radius</option><option value="boundary">Boundary / uncertain location</option>
     </select></label>

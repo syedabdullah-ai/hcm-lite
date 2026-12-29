@@ -60,8 +60,8 @@ async def get_settings(user=Depends(role_required("admin", "hr"))):
 
 @router.put("/settings")
 async def put_settings(body: SettingsIn, user=Depends(role_required("admin"))):
-    if settings.PUBLIC_DEMO and (not body.company_name.startswith("Demo ") or body.office_lat not in (-0.001, 0.0, 0.001) or body.office_lng not in (-0.001, 0.0, 0.001)):
-        raise HTTPException(422, "Use a fictional Demo company; real office location is disabled.")
+    if settings.PUBLIC_DEMO and not body.company_name.startswith("Demo "):
+        raise HTTPException(422, "Use a fictional Demo company and public test landmark, not private employee information.")
     weekend = parse_weekend(body.weekend)
     if not re.match(r"^(?:[01]\d|2[0-3]):[0-5]\d$", body.office_start):
         raise HTTPException(422, "office_start must be HH:MM")
@@ -267,5 +267,7 @@ async def audit_log(user=Depends(role_required("admin")), limit: int = 100):
     async for a in db.audit_logs.find().sort("at", -1).limit(min(limit, 500)):
         a["_id"] = str(a["_id"])
         a["at"] = a["at"].isoformat() if isinstance(a.get("at"), datetime) else a.get("at")
-        out.append(_safe(a))
+        # Preserve audit trail metadata but never expose raw salary, comments, prompts,
+        # biometric or personal field values through the Admin audit API.
+        out.append(_safe({k: a.get(k) for k in ("_id","at","actor","actor_email","actor_role","action","entity","entity_id")}))
     return out

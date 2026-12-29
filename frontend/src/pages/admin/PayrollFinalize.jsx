@@ -8,18 +8,18 @@ export default function PayrollFinalize() {
   const load = () => api.get("/api/payroll/runs").then(r => setRuns(r.data)).catch(() => setErr("Failed"));
   useEffect(() => { load(); }, []);
 
-  const finalize = async (id) => {
+  const finalize = async (id, revision) => {
     if (!confirm("Finalize? Payroll will be LOCKED and cannot be edited.")) return;
     try {
-      await api.post(`/api/payroll/run/${id}/finalize`);
+      await api.post(`/api/payroll/run/${id}/finalize`, {revision});
       await load();
     } catch (e) { alert(e.response?.data?.detail || "Failed"); }
   };
 
   return (
     <div style={{ maxWidth: 800 }}>
-      <h2>Finalize Payroll</h2>
-      <p style={{ color: "#64748b", fontSize: 14 }}>Only Admin can finalize. Finalized runs are locked.</p>
+      <h2>Owner/Admin Payroll Approval</h2>
+      <p style={{ color: "#64748b", fontSize: 14 }}>HR prepares and calculates payroll. Admin independently approves the aggregate totals; approved runs are locked.</p>
       {err && <p style={{ color: "crimson" }}>{err}</p>}
       <table style={tbl}>
         <thead><tr style={{ background: "#f1f5f9" }}>
@@ -35,7 +35,7 @@ export default function PayrollFinalize() {
               <td style={td}>{r.total_gross?.toFixed(2)}</td>
               <td style={td}>{r.total_net?.toFixed(2)}</td>
               <td style={td}>
-                {r.status === "draft" && <button onClick={() => finalize(r.id)} style={btnGreen}>Finalize</button>}
+                {r.status === "draft" && <button onClick={() => finalize(r.id,r.revision??0)} style={btnGreen}>Finalize</button>}
                 {r.status === "finalized" && <span style={{ color: "#16a34a", fontSize: 13 }}>✔ Locked</span>}
               </td>
             </tr>

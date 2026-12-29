@@ -1,7 +1,6 @@
-const points = [-0.001, 0, 0.001];
-export default function DemoZone({ radius, lat = 0, lng = 0, setPin, position }) {
+export default function DemoZone({ radius, position }) {
   // Schematic fictional map. No network map tiles, actual visitor coordinates or GPS.
-  const x = 150 + lng * 50000, y = 100 - lat * 50000;
+  const x = 150, y = 100;
   const r = Math.min(74, Math.max(12, Number(radius) / 3));
   const dy = position === "inside" ? r * .25 : position === "outside" ? r * 1.2 : r * .95;
   return <div className="demo-map">
@@ -17,8 +16,5 @@ export default function DemoZone({ radius, lat = 0, lng = 0, setPin, position })
       {position && <circle cx={x} cy={Math.max(6,y-dy)} r="5" fill={position === "inside" ? "#2563eb" : "#dc2626"} stroke="#fff" strokeWidth="2"/>}
     </svg>
     <p className="hint">Fictional map, schematic scale · {radius} m attendance radius</p>
-    {setPin && <div className="demo-pin-grid" aria-label="Mark fictional office pin">
-      {points.slice().reverse().flatMap((a,i) => points.map((b,j) => <button key={`${a}:${b}`} aria-pressed={a === lat && b === lng} type="button" onClick={() => setPin(a,b)}>Pin {i*3+j+1}</button>))}
-    </div>}
   </div>;
 }

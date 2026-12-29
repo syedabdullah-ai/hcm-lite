@@ -6,8 +6,7 @@ export default function RegisterEmployee() {
   const nav = useNavigate();
   const [form, setForm] = useState(() => ({
     full_name: "", email: "", code: "", department_id: "", designation_id: "",
-    join_date: new Date().toLocaleDateString("sv-SE"), basic_salary: "", phone: "", address: "",
-    gender: "",
+    join_date: new Date().toLocaleDateString("sv-SE"),
   }));
   const [depts, setDepts] = useState([]);
   const [desigs, setDesigs] = useState([]);
@@ -50,15 +49,7 @@ export default function RegisterEmployee() {
           {desigs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
         <input type="date" required value={form.join_date} onChange={ch("join_date")} style={inp} />
-        {!demoMode && <select value={form.gender} onChange={ch("gender")} style={inp}>
-          <option value="">Gender (optional)</option>
-          <option value="Male">Male</option>
-          <option value="Female">Female</option>
-          <option value="Other">Other</option>
-        </select>}
-        <input type="number" placeholder="Basic Salary" required value={form.basic_salary} onChange={ch("basic_salary")} style={inp} />
-        {!demoMode && <><input placeholder="Phone (optional)" value={form.phone} onChange={ch("phone")} style={inp} />
-        <textarea placeholder="Address (optional)" value={form.address} onChange={ch("address")} style={{ ...inp, minHeight: 60 }} /></>}
+        <p className="hint">HR completes the profile and salary structure after account provisioning.</p>
         {err && <div style={{ color: "crimson", fontSize: 14 }}>{err}</div>}
         <button disabled={busy} style={{ padding: 12, background: "#2563eb", color: "#fff", border: 0, borderRadius: 8 }}>
           {busy ? "Creating…" : "Create Employee + Login"}

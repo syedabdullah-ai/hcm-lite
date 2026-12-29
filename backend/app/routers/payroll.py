@@ -1,7 +1,9 @@
 import calendar
+import hashlib
+from pymongo.errors import DuplicateKeyError
 from datetime import date, datetime
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from bson import ObjectId
 from app.database import db
 from app.deps import current_user, role_required
@@ -16,7 +18,7 @@ def _oid(s):
 # ------------------------------------------------------------- structures
 
 @router.get("/structure/{emp_id}")
-async def get_structure(emp_id: str, user=Depends(role_required("hr", "admin"))):
+async def get_structure(emp_id: str, user=Depends(role_required("hr"))):
     e = await db.employees.find_one({"_id": _oid(emp_id)}) if _oid(emp_id) else None
     if not e:
         raise HTTPException(404, "Not found")
@@ -25,10 +27,10 @@ async def get_structure(emp_id: str, user=Depends(role_required("hr", "admin")))
             "gross": round(basic * 1.5, 2)}
 
 class StructureIn(BaseModel):
-    basic: float
+    basic: float = Field(gt=0, allow_inf_nan=False)
 
 @router.put("/structure/{emp_id}")
-async def put_structure(emp_id: str, body: StructureIn, user=Depends(role_required("hr", "admin"))):
+async def put_structure(emp_id: str, body: StructureIn, user=Depends(role_required("hr"))):
     if body.basic <= 0:
         raise HTTPException(422, "basic must be > 0")
     e = await db.employees.find_one({"_id": _oid(emp_id)}) if _oid(emp_id) else None
@@ -137,7 +139,7 @@ async def _compute_payslip(emp: dict, m_start: date, m_end: date, s: dict, holid
 
 def _run_pub(r: dict) -> dict:
     return {"id": str(r["_id"]), "month": r["month"], "status": r["status"],
-            "total_gross": r.get("total_gross", 0), "total_net": r.get("total_net", 0)}
+            "total_gross": r.get("total_gross", 0), "total_net": r.get("total_net", 0), "revision":r.get("revision",0)}
 
 @router.get("/runs")
 async def runs(user=Depends(role_required("hr", "admin"))):
@@ -147,11 +149,13 @@ class RunIn(BaseModel):
     month: str
 
 @router.post("/run")
-async def create_run(body: RunIn, user=Depends(role_required("hr", "admin"))):
+async def create_run(body: RunIn, user=Depends(role_required("hr"))):
     m_start, m_end = await _month_bounds(body.month)
     existing = await db.payroll_runs.find_one({"month": body.month})
     if existing and existing["status"] == "finalized":
         raise HTTPException(422, "That month is finalized and locked")
+    if existing and existing["status"] == "building":
+        raise HTTPException(409, "A payroll draft is being generated")
 
     s = await get_settings()
     holidays = await holiday_dates()
@@ -167,34 +171,37 @@ async def create_run(body: RunIn, user=Depends(role_required("hr", "admin"))):
     total_gross = round(sum(p["gross"] for p in slips), 2)
     total_net = round(sum(p["net"] for p in slips), 2)
 
+    # Claim the month before changing slips. The Admin can only finalize a completed
+    # draft, never a partially rebuilt batch, and old approved revisions stay locked.
     if existing:
         run_id = existing["_id"]
-        await db.payslips.delete_many({"run_id": str(run_id)})
-        await db.payroll_runs.update_one({"_id": run_id}, {"$set": {
-            "total_gross": total_gross, "total_net": total_net,
-            "regenerated_at": datetime.utcnow(), "regenerated_by": str(user["_id"]),
-        }})
-        status = existing["status"]
+        claim = await db.payroll_runs.update_one({"_id":run_id,"status":{"$in":["draft","failed"]}}, {"$set":{
+            "status":"building","regenerated_at":datetime.utcnow(),"regenerated_by":str(user["_id"])}})
+        if not claim.modified_count:
+            raise HTTPException(409,"Payroll changed; reload and retry")
     else:
-        r = await db.payroll_runs.insert_one({
-            "month": body.month, "status": "draft",
-            "total_gross": total_gross, "total_net": total_net,
-            "created_by": str(user["_id"]), "created_at": datetime.utcnow(),
-        })
-        run_id = r.inserted_id
-        status = "draft"
-        await log_audit(user, "create", "payroll_run", run_id,
-                        after={"month": body.month, "total_gross": total_gross})
-
-    for p in slips:
-        p["run_id"] = str(run_id)
-        p["month"] = body.month
-        p["created_at"] = datetime.utcnow()
-    await db.payslips.insert_many(slips)
-    return {"ok": True, "id": str(run_id), "status": status, "count": len(slips)}
+        run_id = ObjectId(hashlib.sha256(("hcm-payroll:"+body.month).encode()).hexdigest()[:24])
+        try:
+            await db.payroll_runs.insert_one({"_id":run_id,"month":body.month,"status":"building","revision":0,
+                "created_by":str(user["_id"]),"created_at":datetime.utcnow()})
+        except DuplicateKeyError:
+            raise HTTPException(409,"Payroll changed; reload and retry")
+    try:
+        await db.payslips.delete_many({"run_id":str(run_id)})
+        for p in slips:
+            p.update({"run_id":str(run_id),"month":body.month,"created_at":datetime.utcnow()})
+        await db.payslips.insert_many(slips)
+        await db.payroll_runs.update_one({"_id":run_id,"status":"building"},{"$set":{
+            "status":"draft","total_gross":total_gross,"total_net":total_net
+        },"$inc":{"revision":1}})
+    except Exception:
+        await db.payroll_runs.update_one({"_id":run_id,"status":"building"},{"$set":{"status":"failed"}})
+        raise HTTPException(503,"Payroll draft did not complete. HR must regenerate before approval.")
+    await log_audit(user,"regenerate" if existing else "create","payroll_run",run_id,after={"month":body.month})
+    return {"ok":True,"id":str(run_id),"status":"draft","count":len(slips)}
 
 @router.get("/run/{run_id}")
-async def run_detail(run_id: str, user=Depends(role_required("hr", "admin"))):
+async def run_detail(run_id: str, user=Depends(role_required("hr"))):
     r = await db.payroll_runs.find_one({"_id": _oid(run_id)}) if _oid(run_id) else None
     if not r:
         raise HTTPException(404, "Not found")
@@ -205,16 +212,29 @@ async def run_detail(run_id: str, user=Depends(role_required("hr", "admin"))):
         slips.append(p)
     return {**_run_pub(r), "payslips": slips}
 
+class ApprovalIn(BaseModel):
+    revision: int = Field(ge=0)
+
+
 @router.post("/run/{run_id}/finalize")
-async def finalize(run_id: str, user=Depends(role_required("admin"))):
+async def finalize(run_id: str, body: ApprovalIn, user=Depends(role_required("admin"))):
     r = await db.payroll_runs.find_one({"_id": _oid(run_id)}) if _oid(run_id) else None
     if not r:
         raise HTTPException(404, "Not found")
-    if r["status"] == "finalized":
-        raise HTTPException(422, "Already finalized")
-    await db.payroll_runs.update_one({"_id": r["_id"]}, {"$set": {
+    if r["status"] != "draft":
+        raise HTTPException(422, "Only completed draft runs can be finalized")
+    if body.revision != r.get("revision",0):
+        raise HTTPException(409,"Payroll has changed; review the latest totals before approving")
+    query={"_id":r["_id"],"status":"draft"}
+    if body.revision == 0:
+        query["$or"]=[{"revision":0},{"revision":{"$exists":False}}]
+    else:
+        query["revision"]=body.revision
+    result = await db.payroll_runs.update_one(query, {"$set": {
         "status": "finalized", "finalized_by": str(user["_id"]), "finalized_at": datetime.utcnow(),
     }})
+    if not result.modified_count:
+        raise HTTPException(422, "Payroll draft changed; refresh before approving")
     await log_audit(user, "finalize", "payroll_run", run_id,
                     before={"status": "draft"}, after={"status": "finalized", "month": r["month"]})
 
@@ -248,7 +268,7 @@ async def my_payslips(user=Depends(current_user)):
     return out
 
 @router.get("/payslip/{payslip_id}/pdf")
-async def payslip_pdf(payslip_id: str, user=Depends(current_user)):
+async def payslip_pdf(payslip_id: str, user=Depends(role_required("hr", "employee"))):
     if not _oid(payslip_id):
         raise HTTPException(404, "Not found")
     p = await db.payslips.find_one({"_id": _oid(payslip_id)})

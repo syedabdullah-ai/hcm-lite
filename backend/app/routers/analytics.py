@@ -2,6 +2,7 @@
 from datetime import date, datetime
 from fastapi import APIRouter, Depends, Query
 from app.database import db
+from app.config import settings
 from app.deps import role_required
 from app.rules import get_settings, working_days, holiday_dates
 
@@ -45,7 +46,7 @@ async def _overlap_leave_days(emp_ids: list[str], frm: date, to: date, dept_type
 
 @router.get("/hr")
 async def hr_analytics(
-    user=Depends(role_required("hr", "admin")),
+    user=Depends(role_required("hr")),
     from_: str = Query("", alias="from"),
     to: str = Query(""),
     department: str = Query(""),
@@ -212,10 +213,13 @@ async def admin_analytics(user=Depends(role_required("admin"))):
     def avg(lst):
         return round(sum(lst) / len(lst), 2) if lst else 0.0
 
-    avg_salary = avg([g for v in by_dept.values() for g in v])
+    # Suppress small-cohort averages in private mode to avoid revealing an individual's salary.
+    salary_values = [g for v in by_dept.values() for g in v]
+    can_show = lambda values: settings.PUBLIC_DEMO or len(values) >= 3
+    avg_salary = avg(salary_values) if can_show(salary_values) else None
     headcount_by_dept = [{"department": k, "headcount": len(v)} for k, v in sorted(by_dept.items())]
-    payroll_by_dept = [{"department": k, "avg_gross": avg(v)} for k, v in sorted(by_dept.items())]
-    avg_salary_by_desig = [{"designation": k, "avg_gross": avg(v)} for k, v in sorted(by_desig.items())]
+    payroll_by_dept = [{"department": k, "avg_gross": avg(v)} for k, v in sorted(by_dept.items()) if can_show(v)]
+    avg_salary_by_desig = [{"designation": k, "avg_gross": avg(v)} for k, v in sorted(by_desig.items()) if can_show(v)]
 
     audit_feed = []
     async for a in db.audit_logs.find().sort("at", -1).limit(10):
