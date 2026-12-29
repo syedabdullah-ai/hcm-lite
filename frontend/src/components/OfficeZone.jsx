@@ -1,5 +1,6 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import DemoZone from "./DemoZone";
 import { demoMode } from "../api";
 import "leaflet/dist/leaflet.css";
 
@@ -52,7 +53,12 @@ export default function OfficeZone({ form, setForm }) {
     { enableHighAccuracy: true, timeout: 12000 });
   }
 
-  if (demoMode) return <p className="demo-notice">Office location is fixed to fictional coordinates. Real GPS and maps are disabled in this public demo.</p>;
+  if (demoMode) return <section className="zone">
+    <p>Choose a fictional office pin, then set the allowed radius. No live GPS or map service is used.</p>
+    <DemoZone lat={lat} lng={lng} radius={radius} setPin={(a,b) => setForm(old => ({...old, office_lat:a, office_lng:b}))} />
+    <label>Radius in metres <input required type="number" min="10" max="10000" value={radius} onChange={e => setForm({...form, radius_m:e.target.value})}/></label>
+    {[50,100,150,300,500].map(r => <button key={r} type="button" aria-pressed={Number(radius)===r} onClick={() => setForm({...form,radius_m:r})}>{r} m</button>)}
+  </section>;
   return <section className="zone">
     <button type="button" disabled={busy} onClick={locate}>{busy ? "Locating..." : "Use my location"}</button>
     <p>Tap the office on the map. The green circle shows where check-in is allowed.</p>

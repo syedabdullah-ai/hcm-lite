@@ -24,7 +24,7 @@ export default function Login() {
       const { data } = await api.post("/api/auth/login", form);
       login(data);
       if (data.must_change_password) return nav("/change-password", { replace: true });
-      nav("/dashboard", { replace: true });
+      nav(data.must_enroll_face ? "/employee/enroll" : "/dashboard", { replace: true });
     } catch (e) {
       setErr(e.response?.data?.detail || e.message || "Login failed");
     } finally { setBusy(false); }

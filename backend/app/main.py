@@ -48,7 +48,8 @@ async def deployment_guard(request: Request, call_next):
     if settings.PUBLIC_DEMO and method not in ("GET", "HEAD", "OPTIONS") and (
         path == "/api/setup" or path == "/api/attendance/check-in"
         or path == "/api/attendance/check-in-camera"
-        or path.startswith("/api/attendance/faces/")
+        or (path.startswith("/api/attendance/faces/") and method != "DELETE")
+        or path == "/api/attendance/enroll-face"
         or path == "/api/employees/import"
     ):
         return JSONResponse({"detail": "Disabled in the fictional public demo."}, status_code=403,

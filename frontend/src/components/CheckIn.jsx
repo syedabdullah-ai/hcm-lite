@@ -1,5 +1,7 @@
 ﻿import { lazy, Suspense, useEffect, useState } from "react";
 import api, { demoMode } from "../api";
+import DemoZone from "./DemoZone";
+import SampleFace from "./SampleFace";
 
 const Camera = lazy(() => import("./CameraCheckin"));
 
@@ -7,6 +9,8 @@ export default function CheckIn({ onDone }) {
   const [policy, setPolicy] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [avatar, setAvatar] = useState("sample-a");
+  const [position, setPosition] = useState("inside");
 
   useEffect(() => {
     api.get("/api/attendance/policy").then(r => setPolicy(r.data))
@@ -18,33 +22,29 @@ export default function CheckIn({ onDone }) {
     setError("");
     try {
       if (demoMode || policy?.publicDemo) {
-        await api.post("/api/attendance/demo-check-in");
+        await api.post("/api/attendance/demo-check-in", { avatar, position });
         await onDone();
         return;
       }
-      if (!navigator.geolocation) throw new Error("Location needs HTTPS and browser support.");
-      const { coords } = await new Promise((resolve, reject) =>
-        navigator.geolocation.getCurrentPosition(resolve, reject,
-          { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
-      if (coords.accuracy > 200) throw new Error("Location is too imprecise. Enable precise GPS and retry.");
-      await api.post("/api/attendance/check-in", {
-        lat: coords.latitude, lng: coords.longitude, accuracyM: coords.accuracy,
-      });
-      await onDone();
+      throw new Error("Face and location are both required.");
     } catch (e) {
       setError(e.response?.data?.detail || (e.code === 1
         ? "Allow location access in browser settings and try again." : e.message));
     } finally { setBusy(false); }
   }
 
-  if (demoMode || policy?.publicDemo) return <div><button className="gps" disabled={busy || !policy} onClick={submit}>{busy ? "Recording…" : "Simulate check-in"}</button><p className="hint">Fictional attendance only. No camera or location access.</p>{error && <p role="alert">{error}</p>}</div>;
-  if (policy?.requireFace && !policy.enrolled) return <p role="alert">Ask HR to enroll your face before checking in.</p>;
-  if (policy?.requireFace) return <Suspense fallback="Loading camera..."><Camera onCheckedIn={onDone} /></Suspense>;
-  return <div>
-    <button className="gps" disabled={busy || !policy} onClick={submit}>
-      {busy ? "Checking location..." : "Check in with location"}
-    </button>
-    {policy && <p className="hint">Office radius {policy.radius} m. Allow precise location for this check-in.</p>}
+  if (demoMode || policy?.publicDemo) return <section className="demo-attendance">
+    <p className="demo-notice">Simulated face and location checks — no real camera or GPS.</p>
+    <DemoZone radius={policy?.radius || 150} lat={policy?.officeLat || 0} lng={policy?.officeLng || 0} position={position} />
+    <label>Fictional location <select value={position} onChange={e => setPosition(e.target.value)}>
+      <option value="inside">Inside office radius</option><option value="outside">Outside office radius</option><option value="boundary">Boundary / uncertain location</option>
+    </select></label>
+    <p>Choose the sample identity presented for check-in.</p>
+    <div className="sample-faces">{["sample-a","sample-b"].map(item => <button key={item} type="button" aria-pressed={avatar===item} onClick={() => setAvatar(item)}><SampleFace avatar={item}/>Sample {item.endsWith("a") ? "A" : "B"}</button>)}</div>
+    <button className="gps" disabled={busy || !policy?.enrolled} onClick={submit}>{busy ? "Checking…" : "Verify sample & simulate check-in"}</button>
     {error && <p role="alert">{error}</p>}
-  </div>;
+  </section>;
+  if (!policy) return <p role="status">{error || "Loading attendance policy…"}</p>;
+  if (!policy.enrolled) return <p role="alert">Complete first-login enrollment before checking in.</p>;
+  return <Suspense fallback="Loading camera…"><Camera onCheckedIn={onDone} /></Suspense>;
 }

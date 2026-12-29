@@ -65,7 +65,7 @@ export default function MyAttendance() {
         <p><strong>Check-in:</strong> {fmtTime(today?.check_in)}</p>
         <p><strong>Check-out:</strong> {fmtTime(today?.check_out)}</p>
         <p><strong>Status:</strong> {today?.status || "not checked in"}</p>
-        <div style={{ display: "flex", gap: 10, marginTop: 12 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "flex-start", gap: 10, marginTop: 12 }}>
           {!today?.check_in && <CheckIn onDone={load} />}
           <button disabled={busy || !today?.check_in || today?.check_out} onClick={() => action("check-out")}
             style={btn("#dc2626")}>Check Out</button>

@@ -36,6 +36,7 @@ const SalaryStructures = lazy(() => import("./pages/hr/SalaryStructures"));
 const PayrollRun = lazy(() => import("./pages/hr/PayrollRun"));
 
 // Employee pages
+const EnrollFace = lazy(() => import("./pages/employee/EnrollFace"));
 const MyAttendance = lazy(() => import("./pages/employee/Attendance"));
 const MyLeave = lazy(() => import("./pages/employee/MyLeave"));
 const MyPayslips = lazy(() => import("./pages/employee/MyPayslips"));
@@ -54,6 +55,7 @@ export default function App() {
 
         {/* Protected shell */}
         <Route element={<ProtectedRoute />}>
+          <Route path="/employee/enroll" element={<EnrollFace />} />
           <Route element={<Layout />}>
             <Route path="/dashboard" element={<Dashboard />} />
 
@@ -68,15 +70,15 @@ export default function App() {
               <Route path="/admin/users" element={<Users />} />
               <Route path="/admin/payroll" element={<PayrollFinalize />} />
               <Route path="/admin/audit" element={<AuditLog />} />
+              <Route path="/hr/employees/register" element={<RegisterEmployee />} />
+              <Route path="/hr/csv" element={<CSVImport />} />
               <Route path="/admin/announcements" element={<Announcements />} />
             </Route>
 
             {/* HR + Admin (leave approval & attendance board are HR duties; admins can also act) */}
             <Route element={<ProtectedRoute allowedRoles={["hr", "admin"]} />}>
               <Route path="/hr/employees" element={<Employees />} />
-              <Route path="/hr/employees/register" element={<RegisterEmployee />} />
               <Route path="/hr/employees/:id" element={<Employee360 />} />
-              <Route path="/hr/csv" element={<CSVImport />} />
               <Route path="/hr/dashboard" element={<HRDashboard />} />
               <Route path="/hr/attendance" element={<AttendanceBoard />} />
               <Route path="/hr/leave" element={<LeaveApprovals />} />

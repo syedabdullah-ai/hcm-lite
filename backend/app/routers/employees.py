@@ -62,7 +62,7 @@ def _public(e: dict) -> dict:
     }
 
 @router.post("")
-async def create(body: EmployeeIn, user=Depends(role_required("hr", "admin"))):
+async def create(body: EmployeeIn, user=Depends(role_required("admin"))):
     validate_demo_employee(body.model_dump())
     if await db.employees.find_one({"code": body.code}):
         raise HTTPException(400, "Code already exists")
@@ -133,7 +133,7 @@ EMAIL_RX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 async def import_csv(
     file: UploadFile = File(...),
     dry_run: bool = Query(True),
-    user=Depends(role_required("hr", "admin")),
+    user=Depends(role_required("admin")),
 ):
     """CSV import with dry-run error report: row + field + reason."""
     if settings.PUBLIC_DEMO:
